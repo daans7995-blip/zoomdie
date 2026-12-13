@@ -1,0 +1,2882 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ПОСЛЕДНИЙ РУБЕЖ — 2D Выживание</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background-color: #010205;
+      font-family: 'Inter', sans-serif; color: #e2e8f0;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    canvas {
+      display: block; width: 100%; height: 100%;
+      cursor: crosshair;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    .glass-hud {
+      background: rgba(4, 7, 13, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      backdrop-filter: blur(6px);
+    }
+    .modal-panel {
+      background: rgba(5, 8, 15, 0.96);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      box-shadow: 0 25px 65px rgba(0, 0, 0, 0.96);
+    }
+    .prompt-pill {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: rgba(4, 7, 13, 0.92);
+      border: 1px solid rgba(251, 191, 36, 0.52);
+      color: #fef3c7;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.9);
+    }
+    .prompt-pill.cyan { border-color: rgba(45, 212, 191, 0.65); color: #ccfbf1; }
+    .prompt-pill.danger { border-color: rgba(244, 63, 94, 0.85); color: #ffe4e6; background: rgba(76, 5, 25, 0.94); }
+
+    .floating-tag {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 800;
+      pointer-events: none;
+      text-shadow: 0 1px 2px #000, 0 0 6px #000;
+      white-space: nowrap;
+    }
+    .btn-action { transition: all 0.14s ease; }
+    .btn-action:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.12); }
+    .btn-action:disabled { opacity: 0.35; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <div id="worldOverlay" class="fixed inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+  <!-- СВЕРХЧИСТЫЙ МИНИМАЛИСТИЧНЫЙ HUD -->
+  <div class="fixed top-3 left-3 right-3 z-20 flex items-start justify-between pointer-events-none gap-2">
+    <!-- Левый верхний угол: здоровье, сытость, выносливость, ресурсы -->
+    <div class="glass-hud px-3 py-2 rounded-lg flex flex-col gap-1.5 pointer-events-auto">
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-1.5">
+          <span class="mono text-[10px] font-bold text-rose-400">HP</span>
+          <div class="w-20 h-1.5 bg-slate-950 rounded-full overflow-hidden">
+            <div id="hpBar" class="h-full bg-rose-500 transition-all duration-150" style="width:100%"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="mono text-[10px] font-bold text-amber-400">СЫТ</span>
+          <div class="w-16 h-1.5 bg-slate-950 rounded-full overflow-hidden">
+            <div id="hungerBar" class="h-full bg-amber-400 transition-all duration-150" style="width:100%"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="mono text-[10px] font-bold text-sky-400">БЕГ</span>
+          <div class="w-14 h-1.5 bg-slate-950 rounded-full overflow-hidden">
+            <div id="staminaBar" class="h-full bg-sky-400 transition-all duration-150" style="width:100%"></div>
+          </div>
+        </div>
+        <span id="baseLvlBadge" class="mono text-[10px] font-bold text-slate-300 pl-1.5 border-l border-slate-700/70">БАЗА УР.1</span>
+      </div>
+
+      <div class="flex items-center gap-3 mono text-[11px] text-slate-300">
+        <span>ДЕР: <b id="woodText" class="text-amber-300">15</b></span>
+        <span>КАМ: <b id="stoneText" class="text-slate-200">5</b></span>
+        <span>ЛОМ: <b id="scrapText" class="text-cyan-300">20</b></span>
+        <span>РЫБА: <b id="rawFishText" class="text-teal-300">0</b></span>
+        <button onclick="eatCookedFish()" title="Съесть жареную рыбу [F]" class="px-1.5 py-0.5 rounded bg-emerald-950/85 border border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/70 cursor-pointer">
+          ЕДА: <b id="cookedFishText">1</b> [F]
+        </button>
+      </div>
+    </div>
+
+    <!-- Центр: время суток, погода и прочность укреплений -->
+    <div class="glass-hud px-4 py-1.5 rounded-lg flex flex-col items-center">
+      <div class="flex items-center gap-2.5">
+        <span id="phaseBadge" class="mono text-xs font-bold text-amber-300 tracking-wider">ДЕНЬ 1 • 01:05</span>
+        <span class="text-slate-600">•</span>
+        <span id="weatherBadge" class="mono text-xs font-bold text-slate-300 tracking-wider">ТУМАН</span>
+      </div>
+      <div id="subStatusText" class="mono text-[10px] text-slate-400 mt-0.5">ИЗБА 200/200 • ЧАСТОКОЛ 120/120</div>
+    </div>
+
+    <!-- Правый верхний угол: кооп, верстак, звук и компактное оружие -->
+    <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+      <div class="flex items-center gap-1.5">
+        <button id="coopMenuBtn" onclick="openCoopModal()" class="glass-hud btn-action mono px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-cyan-300 hover:border-cyan-500/50 cursor-pointer">
+          КООП (<span id="playersCountText">1</span>)
+        </button>
+        <button id="baseMenuBtn" class="glass-hud btn-action mono px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-amber-300 hover:border-amber-500/50 cursor-pointer">
+          [B] ВЕРСТАК
+        </button>
+        <button id="muteBtn" class="glass-hud btn-action mono px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-300 cursor-pointer">
+          ЗВУК
+        </button>
+      </div>
+
+      <div class="glass-hud px-3 py-1 rounded-lg flex items-center gap-2.5 mono text-[11px]">
+        <button onclick="cycleWeapon(1)" title="Сменить оружие [Колёсико или 1-5]" class="text-amber-300 font-bold hover:underline cursor-pointer">
+          <span id="activeWeaponHud">[1] ПИСТОЛЕТ</span>
+        </button>
+        <span class="text-slate-600">|</span>
+        <span id="ammoHud" class="text-slate-200 font-bold">12/∞</span>
+        <span class="text-slate-600">|</span>
+        <span class="text-emerald-400 font-bold">ГР: <span id="grenadesHud">2</span></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ОНЛАЙН-КООП -->
+  <div id="coopModal" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+    <div class="modal-panel w-full max-w-md rounded-xl p-5">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h2 class="mono text-sm font-bold text-cyan-300">СОВМЕСТНОЕ ВЫЖИВАНИЕ (P2P ОНЛАЙН)</h2>
+          <p id="coopStatusBadge" class="text-[11px] text-slate-400 mt-0.5">Подключение к сети...</p>
+        </div>
+        <button onclick="closeCoopModal()" class="btn-action mono px-2.5 py-1 rounded bg-slate-800 text-xs font-bold text-slate-300 cursor-pointer">[ESC]</button>
+      </div>
+
+      <div class="mt-4 space-y-4">
+        <div>
+          <label class="block mono text-[10px] text-slate-400 mb-1">ВАШ ПОЗЫВНОЙ</label>
+          <input id="playerNameInput" type="text" maxlength="14" value="Выживший" oninput="updateLocalPlayerName(this.value)"
+            class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-cyan-500" />
+        </div>
+
+        <div class="p-3 rounded-lg bg-slate-950/90 border border-slate-800">
+          <div class="mono text-[10px] text-slate-400 mb-1.5">ВАШ КОД КОМНАТЫ (ОТПРАВЬТЕ ДРУГУ)</div>
+          <div class="flex gap-2">
+            <input id="myRoomCodeInput" type="text" readonly value="..."
+              class="flex-1 px-3 py-1.5 rounded bg-black border border-slate-800 mono text-sm font-bold text-amber-300 tracking-widest" />
+            <button onclick="copyMyRoomCode()" class="btn-action mono px-3 py-1.5 rounded bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer">
+              КОПИРОВАТЬ
+            </button>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-lg bg-slate-950/90 border border-slate-800">
+          <div class="mono text-[10px] text-slate-400 mb-1.5">ПОДКЛЮЧИТЬСЯ К КОМНАТЕ ДРУГА</div>
+          <div class="flex gap-2">
+            <input id="joinRoomCodeInput" type="text" placeholder="ZMBXXXX" maxlength="12"
+              class="flex-1 px-3 py-1.5 rounded bg-black border border-slate-800 mono text-sm uppercase text-cyan-300 tracking-widest focus:outline-none focus:border-cyan-500" />
+            <button onclick="joinFriendRoom()" class="btn-action mono px-4 py-1.5 rounded bg-cyan-500 text-slate-950 font-bold text-xs cursor-pointer">
+              ВОЙТИ
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ВЕРСТАК БАЗЫ -->
+  <div id="baseModal" class="hidden fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
+    <div class="modal-panel w-full max-w-2xl rounded-xl p-5 max-h-[85vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h2 class="mono text-sm font-bold text-amber-300">ВЕРСТАК И УКРЕПЛЕНИЯ УБЕЖИЩА</h2>
+          <p class="text-[11px] text-slate-400 mt-0.5">Улучшайте избу, частокол, авто-турели, рабочих и вооружение</p>
+        </div>
+        <button onclick="closeBaseModal()" class="btn-action mono px-2.5 py-1 rounded bg-slate-800 text-xs font-bold text-slate-300 cursor-pointer">[ESC] ЗАКРЫТЬ</button>
+      </div>
+      <div id="upgradeGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4"></div>
+    </div>
+  </div>
+
+  <!-- СТАРТОВЫЙ ЭКРАН -->
+  <div id="startScreen" class="fixed inset-0 z-40 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+    <div class="modal-panel max-w-sm w-full rounded-2xl p-6 text-center">
+      <h1 class="text-2xl font-extrabold tracking-widest text-white uppercase">ПОСЛЕДНИЙ РУБЕЖ</h1>
+
+      <button onclick="startAsHost()" class="btn-action mt-6 w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-extrabold mono text-xs tracking-wider cursor-pointer shadow-lg shadow-amber-500/20">
+        СОЗДАТЬ КОМНАТУ (ИГРАТЬ)
+      </button>
+
+      <div class="mt-4 pt-4 border-t border-slate-800/80 flex gap-2">
+        <input id="startJoinCodeInput" type="text" placeholder="КОД КОМНАТЫ" maxlength="12"
+          onkeydown="if(event.key==='Enter') startAndJoin()"
+          class="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 mono text-xs uppercase text-cyan-300 tracking-widest text-center focus:outline-none focus:border-cyan-500" />
+        <button onclick="startAndJoin()" class="btn-action mono px-5 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-extrabold text-xs tracking-wider cursor-pointer">
+          ВОЙТИ
+        </button>
+      </div>
+      <div id="startErrorText" class="mono text-[10px] text-rose-400 mt-2 h-3"></div>
+    </div>
+  </div>
+
+  <!-- ЭКРАН ПОРАЖЕНИЯ -->
+  <div id="gameOverScreen" class="hidden fixed inset-0 z-40 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4">
+    <div class="modal-panel max-w-sm w-full rounded-2xl p-6 text-center">
+      <div class="mono text-xs font-bold text-rose-500 tracking-widest">РУБЕЖ ПАЛ</div>
+      <h2 class="text-xl font-extrabold text-white mt-1">ВЫ НЕ ВЫЖИЛИ</h2>
+      <p id="gameOverReason" class="text-xs text-slate-400 mt-2">Убежище разрушено заражёнными.</p>
+      <div class="grid grid-cols-2 gap-2 mt-4 p-3 rounded-lg bg-slate-950 border border-slate-800 mono text-xs">
+        <div><div class="text-slate-500 text-[10px]">ПЕРЕЖИТО НОЧЕЙ</div><div id="statDays" class="text-amber-300 font-bold text-base">0</div></div>
+        <div><div class="text-slate-500 text-[10px]">УНИЧТОЖЕНО</div><div id="statKills" class="text-rose-400 font-bold text-base">0</div></div>
+      </div>
+      <button onclick="resetGame()" class="btn-action mt-5 w-full py-2.5 rounded-xl bg-rose-600 text-white font-bold mono text-xs tracking-wider cursor-pointer">
+        ПОПРОБОВАТЬ СНОВА
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. CANVAS & CRISP PIXEL RESOLUTION SETUP
+    // =========================================================================
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const worldOverlay = document.getElementById('worldOverlay');
+
+    const lightCanvas = document.createElement('canvas');
+    const lightCtx = lightCanvas.getContext('2d');
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+    let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+    const WORLD = {
+      minX: -1450,
+      maxX: 1650,
+      groundY: Math.round(H * 0.78),
+      swampStart: -1450,
+      swampEnd: -1120,
+      dockStart: -1230,
+      dockEnd: -1120,
+      forestStart: -1090,
+      forestEnd: -210,
+      campfireX: -125,
+      towerX: -62,
+      baseX: 0,
+      wallX: 118,
+      turretX: 98,
+      wastelandStart: 155
+    };
+
+    function resizeCanvas() {
+      W = window.innerWidth;
+      H = window.innerHeight;
+      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(W * DPR);
+      canvas.height = Math.round(H * DPR);
+      lightCanvas.width = W;
+      lightCanvas.height = H;
+      WORLD.groundY = Math.round(H * 0.78);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    function pxGrid(v, step = 2) {
+      return Math.floor(v / step) * step;
+    }
+
+    // =========================================================================
+    // 2. PROCEDURAL WEB AUDIO ENGINE
+    // =========================================================================
+    const audio = {
+      ctx: null,
+      muted: false,
+      ambienceGain: null,
+      init() {
+        if (this.ctx) {
+          if (this.ctx.state === 'suspended') this.ctx.resume();
+          return;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+
+        const bufferSize = this.ctx.sampleRate * 2;
+        const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = noiseBuffer;
+        noise.loop = true;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 210;
+
+        this.ambienceGain = this.ctx.createGain();
+        this.ambienceGain.gain.value = this.muted ? 0 : 0.036;
+
+        noise.connect(filter);
+        filter.connect(this.ambienceGain);
+        this.ambienceGain.connect(this.ctx.destination);
+        noise.start();
+      },
+      tone(freq, type, dur, vol = 0.12, endFreq = null) {
+        if (this.muted || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+        g.gain.setValueAtTime(vol, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      },
+      shoot(weaponId) {
+        if (weaponId === 'railgun') this.tone(920, 'sawtooth', 0.25, 0.16, 120);
+        else if (weaponId === 'flamethrower') this.tone(160, 'sawtooth', 0.09, 0.08, 70);
+        else if (weaponId === 'shotgun') this.tone(150, 'square', 0.22, 0.18, 42);
+        else this.tone(320, 'triangle', 0.11, 0.13, 65);
+      },
+      step() { this.tone(95 + Math.random() * 25, 'triangle', 0.04, 0.03, 45); },
+      reload() { this.tone(520, 'sine', 0.07, 0.08, 760); },
+      chop() { this.tone(130, 'triangle', 0.1, 0.14, 55); },
+      mine() { this.tone(680, 'square', 0.08, 0.09, 280); },
+      splash() { this.tone(240, 'sine', 0.18, 0.1, 110); },
+      bubble() { this.tone(420, 'sine', 0.12, 0.07, 680); },
+      cook() { this.tone(380, 'sine', 0.16, 0.1, 560); },
+      thunder() { this.tone(72, 'sawtooth', 0.95, 0.16, 26); },
+      zombieHit() { this.tone(115, 'sawtooth', 0.12, 0.1, 60); },
+      zombieGroan() { this.tone(88, 'sawtooth', 0.35, 0.08, 52); },
+      explosion() { this.tone(95, 'sawtooth', 0.45, 0.22, 24); }
+    };
+
+    // =========================================================================
+    // 3. ONLINE P2P MULTIPLAYER (PeerJS + BroadcastChannel fallback)
+    // =========================================================================
+    const mp = {
+      peer: null,
+      bc: null,
+      roomCode: '',
+      isHost: true,
+      hostConn: null,
+      clientConns: new Map(),
+      remotePlayers: new Map(),
+      syncTimer: 0
+    };
+
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'ZMB';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      return code;
+    }
+
+    function updatePlayersCountHUD() {
+      document.getElementById('playersCountText').textContent = 1 + mp.remotePlayers.size;
+    }
+
+    function initLocalBroadcastFallback(reasonText) {
+      mp.roomCode = generateRoomCode();
+      document.getElementById('myRoomCodeInput').value = mp.roomCode;
+      document.getElementById('coopStatusBadge').textContent = reasonText || 'Локальный режим (вкладки браузера)';
+      try {
+        mp.bc = new BroadcastChannel('lastfrontier_local_coop');
+        mp.bc.onmessage = (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.sender === mp.roomCode) return;
+          if (msg.type === 'HELLO') {
+            mp.bc.postMessage({ type: 'WELCOME', sender: mp.roomCode });
+            sendWorldSnapshot();
+          } else if (msg.type === 'WELCOME') {
+            mp.isHost = false;
+            document.getElementById('coopStatusBadge').textContent = 'Подключено к соседней вкладке!';
+          } else {
+            handleNetworkPacket(msg.sender, msg);
+          }
+        };
+        mp.bc.postMessage({ type: 'HELLO', sender: mp.roomCode });
+      } catch (e) {}
+    }
+
+    function initPeerNetwork() {
+      const isSandboxed = window.location.protocol === 'about:' ||
+        window.location.href.includes('usercontent') ||
+        window.location.href.includes('srcdoc');
+      if (typeof Peer === 'undefined' || isSandboxed) {
+        initLocalBroadcastFallback('Локальный кооп (на GitHub Pages включится онлайн P2P)');
+        return;
+      }
+      try {
+        mp.roomCode = generateRoomCode();
+        const fullId = 'lastfrontier_' + mp.roomCode;
+        mp.peer = new Peer(fullId, { debug: 0 });
+        mp.peer.on('open', () => {
+          document.getElementById('myRoomCodeInput').value = mp.roomCode;
+          document.getElementById('coopStatusBadge').textContent = 'Онлайн готов! Передайте код другу.';
+        });
+        mp.peer.on('connection', (conn) => setupConnection(conn, true));
+        mp.peer.on('error', (err) => {
+          document.getElementById('coopStatusBadge').textContent = `Ошибка сети: ${err.type}`;
+        });
+      } catch (e) {
+        initLocalBroadcastFallback('Локальный режим');
+      }
+    }
+
+    function setupConnection(conn, incoming) {
+      conn.on('open', () => {
+        if (incoming) {
+          mp.clientConns.set(conn.peer, conn);
+          document.getElementById('coopStatusBadge').textContent = `Союзник подключён (${1 + mp.clientConns.size} игр.)`;
+          sendWorldSnapshot();
+        } else {
+          mp.isHost = false;
+          mp.hostConn = conn;
+          document.getElementById('coopStatusBadge').textContent = 'Вы подключены к комнате друга!';
+          closeCoopModal();
+        }
+        updatePlayersCountHUD();
+      });
+      conn.on('data', (data) => handleNetworkPacket(conn.peer, data));
+      conn.on('close', () => {
+        mp.clientConns.delete(conn.peer);
+        mp.remotePlayers.delete(conn.peer);
+        if (!incoming && mp.hostConn === conn) {
+          mp.isHost = true;
+          mp.hostConn = null;
+          document.getElementById('coopStatusBadge').textContent = 'Хост отключился — вы теперь хост';
+        }
+        updatePlayersCountHUD();
+      });
+    }
+
+    function joinFriendRoom() {
+      const raw = document.getElementById('joinRoomCodeInput').value.trim().toUpperCase();
+      if (!raw || raw === mp.roomCode) return;
+      if (!mp.peer) {
+        document.getElementById('coopStatusBadge').textContent = 'Онлайн P2P доступен на опубликованном сайте (GitHub Pages).';
+        return;
+      }
+      document.getElementById('coopStatusBadge').textContent = `Подключение к ${raw}...`;
+      const conn = mp.peer.connect('lastfrontier_' + raw, { reliable: true });
+      setupConnection(conn, false);
+    }
+
+    function copyMyRoomCode() {
+      const inp = document.getElementById('myRoomCodeInput');
+      inp.select();
+      document.execCommand('copy');
+      document.getElementById('coopStatusBadge').textContent = 'Код комнаты скопирован в буфер!';
+    }
+
+    function updateLocalPlayerName(val) {
+      state.player.name = val.trim() || 'Выживший';
+    }
+
+    function broadcastNetwork(packet) {
+      try { if (mp.bc) mp.bc.postMessage({ ...packet, sender: mp.roomCode }); } catch (e) {}
+      if (mp.isHost) {
+        mp.clientConns.forEach(c => { if (c.open) c.send(packet); });
+      } else if (mp.hostConn && mp.hostConn.open) {
+        mp.hostConn.send(packet);
+      }
+    }
+
+    function sendWorldSnapshot() {
+      if (!mp.isHost) return;
+      broadcastNetwork({
+        type: 'WORLD_SNAPSHOT',
+        day: state.day,
+        isNight: state.isNight,
+        phaseTimer: state.phaseTimer,
+        weather: state.weather.current,
+        res: state.res,
+        baseLevel: state.baseLevel,
+        baseHp: state.baseHp,
+        baseMaxHp: state.baseMaxHp,
+        wallLevel: state.wallLevel,
+        wallHp: state.wallHp,
+        wallMaxHp: state.wallMaxHp,
+        turretLevel: state.turretLevel,
+        zombies: state.zombies.map(z => ({
+          id: z.id, type: z.type, x: z.x, hp: z.hp, maxHp: z.maxHp, w: z.w, h: z.h, skin: z.skin, shirt: z.shirt
+        }))
+      });
+    }
+
+    function handleNetworkPacket(senderId, pkt) {
+      if (!pkt || !pkt.type) return;
+      if (pkt.type === 'PLAYER_STATE') {
+        const prev = mp.remotePlayers.get(senderId);
+        mp.remotePlayers.set(senderId, {
+          x: pkt.x,
+          y: pkt.y,
+          facing: pkt.facing,
+          aimAngle: pkt.aimAngle,
+          weaponId: pkt.weaponId,
+          walkAnim: pkt.walkAnim,
+          hp: pkt.hp,
+          submersion: pkt.submersion || 0,
+          name: pkt.name || 'Союзник',
+          cloakColor: prev ? prev.cloakColor : '#0284c7'
+        });
+        updatePlayersCountHUD();
+        if (mp.isHost) {
+          mp.clientConns.forEach((c, id) => { if (id !== senderId && c.open) c.send(pkt); });
+        }
+      } else if (pkt.type === 'REMOTE_SHOOT') {
+        spawnBulletVisual(pkt.x, pkt.y, pkt.angle, pkt.weaponId, true);
+        audio.shoot(pkt.weaponId);
+      } else if (pkt.type === 'WORLD_SNAPSHOT' && !mp.isHost) {
+        state.day = pkt.day;
+        state.isNight = pkt.isNight;
+        state.phaseTimer = pkt.phaseTimer;
+        state.weather.current = pkt.weather;
+        state.res = pkt.res;
+        state.baseLevel = pkt.baseLevel;
+        state.baseHp = pkt.baseHp;
+        state.baseMaxHp = pkt.baseMaxHp;
+        state.wallLevel = pkt.wallLevel;
+        state.wallHp = pkt.wallHp;
+        state.wallMaxHp = pkt.wallMaxHp;
+        state.turretLevel = pkt.turretLevel;
+        state.zombies = pkt.zombies.map(z => ({ ...z, walkAnim: state.time * 4, hurtFlash: 0 }));
+      } else if (pkt.type === 'ZOMBIE_HIT' && mp.isHost) {
+        const z = state.zombies.find(item => item.id === pkt.zombieId);
+        if (z) damageZombie(z, pkt.dmg, true);
+      } else if (pkt.type === 'RES_DELTA' && mp.isHost) {
+        state.res.wood += pkt.wood || 0;
+        state.res.stone += pkt.stone || 0;
+        state.res.scrap += pkt.scrap || 0;
+        state.res.rawFish += pkt.rawFish || 0;
+        state.res.cookedFish += pkt.cookedFish || 0;
+        sendWorldSnapshot();
+      } else if (pkt.type === 'REQUEST_UPGRADE' && mp.isHost) {
+        applyUpgradeLogic(pkt.upgradeId);
+        sendWorldSnapshot();
+      }
+    }
+
+    // =========================================================================
+    // 4. WEAPONS & GAME STATE
+    // =========================================================================
+    const WEAPONS_DATA = [
+      { id: 'pistol',       name: '[1] ПИСТОЛЕТ',   dmg: 22, rate: 0.28, speed: 620, spread: 0.04, pellets: 1, mag: 12, maxMag: 12, reloadTime: 1.0, cost: 0,   unlocked: true,  color: '#fde047' },
+      { id: 'shotgun',      name: '[2] ДРОБОВИК',   dmg: 16, rate: 0.72, speed: 540, spread: 0.22, pellets: 5, mag: 6,  maxMag: 6,  reloadTime: 1.4, cost: 35,  unlocked: false, color: '#fb923c' },
+      { id: 'rifle',        name: '[3] АВТОМАТ',    dmg: 19, rate: 0.12, speed: 700, spread: 0.07, pellets: 1, mag: 30, maxMag: 30, reloadTime: 1.3, cost: 65,  unlocked: false, color: '#38bdf8' },
+      { id: 'flamethrower', name: '[4] ОГНЕМЁТ',    dmg: 7,  rate: 0.05, speed: 290, spread: 0.28, pellets: 2, mag: 80, maxMag: 80, reloadTime: 1.7, cost: 95,  unlocked: false, color: '#f97316' },
+      { id: 'railgun',      name: '[5] РЕЛЬСОТРОН', dmg: 145,rate: 1.15, speed: 980, spread: 0.01, pellets: 1, mag: 4,  maxMag: 4,  reloadTime: 1.8, cost: 140, unlocked: false, color: '#22d3ee' }
+    ];
+
+    const state = {
+      running: false,
+      gameOver: false,
+      modalOpen: false,
+      coopModalOpen: false,
+      time: 0,
+      day: 1,
+      isNight: false,
+      dayDuration: 65,
+      nightDuration: 55,
+      phaseTimer: 65,
+      kills: 0,
+      screenShake: 0,
+      lightningAlpha: 0,
+      lightningTimer: 12,
+      weather: {
+        current: 'FOG',
+        timer: 42,
+        fogStrength: 0.85,
+        rainStrength: 0.0,
+        sunStrength: 0.0
+      },
+      camera: { x: -24, zoom: 6.35 },
+      res: { wood: 15, stone: 5, scrap: 20, rawFish: 0, cookedFish: 1 },
+      baseLevel: 1,
+      baseHp: 200,
+      baseMaxHp: 200,
+      wallLevel: 1,
+      wallHp: 120,
+      wallMaxHp: 120,
+      turretLevel: 0,
+      turretCooldown: 0,
+      player: {
+        name: 'Выживший',
+        x: -24,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        onGround: true,
+        facing: 1,
+        aimAngle: 0,
+        walkAnim: 0,
+        stepSoundTimer: 0,
+        hp: 100,
+        maxHp: 100,
+        hunger: 100,
+        stamina: 100,
+        submersion: 0,
+        drownTick: 0,
+        bubbleTimer: 0,
+        hurtFlash: 0,
+        weaponIdx: 0,
+        fireCooldown: 0,
+        reloading: false,
+        reloadTimer: 0,
+        grenades: 2,
+        fishing: false,
+        fishBite: false,
+        fishTimer: 0
+      },
+      weapons: JSON.parse(JSON.stringify(WEAPONS_DATA)),
+      trees: [],
+      rocks: [],
+      ferns: [],
+      mushrooms: [],
+      supplyCrates: [],
+      candles: [],
+      fireflies: [],
+      ashMotes: [],
+      shootingStars: [],
+      shootingStarTimer: 6,
+      rainDrops: [],
+      splashes: [],
+      waterBubbles: [],
+      waterRipples: [],
+      swampFish: [],
+      bats: [],
+      wastelandProps: [],
+      pixelFogWisps: [],
+      frontPixelFogWisps: [],
+      workers: [],
+      zombies: [],
+      floatingTexts: [],
+      particles: [],
+      bullets: [],
+      grenades: [],
+      zombiesToSpawn: 0,
+      spawnTimer: 0
+    };
+
+    const keys = {};
+    const mouse = { x: W / 2, y: H / 2, down: false };
+
+    function addFloatingText(x, y, text, color = '#fde68a') {
+      state.floatingTexts.push({ x, y, text, color, life: 1.4 });
+    }
+
+    function spawnParticles(x, y, color, count = 8, speed = 70) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (0.3 + Math.random() * 0.7) * speed;
+        state.particles.push({
+          x, y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 20,
+          life: 0.35 + Math.random() * 0.4,
+          maxLife: 0.75,
+          size: 1.5 + Math.random() * 1.5,
+          color
+        });
+      }
+    }
+
+    function initWorldEntities() {
+      state.trees = [];
+      for (let x = WORLD.forestStart + 35; x <= WORLD.forestEnd - 25; x += 64 + Math.random() * 34) {
+        state.trees.push({
+          x,
+          hp: 4,
+          maxHp: 4,
+          scale: 0.88 + Math.random() * 0.34,
+          tiers: 3 + Math.floor(Math.random() * 2),
+          shake: 0
+        });
+      }
+
+      state.rocks = [];
+      for (let x = WORLD.forestStart + 70; x <= WORLD.forestEnd - 45; x += 140 + Math.random() * 60) {
+        state.rocks.push({
+          x,
+          hp: 5,
+          maxHp: 5,
+          w: 18 + Math.random() * 8,
+          h: 11 + Math.random() * 5,
+          shake: 0
+        });
+      }
+
+      // Папоротники и лесные грибы для плотной органической атмосферы
+      state.ferns = [];
+      for (let x = WORLD.dockEnd + 14; x < WORLD.wastelandStart - 12; x += 26 + Math.random() * 24) {
+        if (Math.abs(x - WORLD.baseX) < 48 || Math.abs(x - WORLD.campfireX) < 18) continue;
+        state.ferns.push({ x, size: 3 + Math.random() * 2.5, phase: Math.random() * Math.PI * 2 });
+      }
+
+      state.mushrooms = [];
+      for (let x = WORLD.forestStart + 20; x < WORLD.forestEnd - 15; x += 48 + Math.random() * 45) {
+        state.mushrooms.push({ x, glow: Math.random() > 0.55 });
+      }
+
+      state.supplyCrates = [
+        { x: -780, opened: false },
+        { x: 420, opened: false },
+        { x: 890, opened: false },
+        { x: 1350, opened: false }
+      ];
+
+      state.candles = [-1080, -640, -290, 95, 310];
+
+      state.fireflies = [];
+      for (let i = 0; i < 42; i++) {
+        state.fireflies.push({
+          x: WORLD.swampStart + Math.random() * (WORLD.forestEnd - WORLD.swampStart),
+          yOff: -5 - Math.random() * 34,
+          phase: Math.random() * Math.PI * 2,
+          speed: 8 + Math.random() * 14
+        });
+      }
+
+      // Дрейфующие пылинки / пепел в воздухе
+      state.ashMotes = [];
+      for (let i = 0; i < 65; i++) {
+        state.ashMotes.push({
+          x: WORLD.minX + Math.random() * (WORLD.maxX - WORLD.minX),
+          yOff: -4 - Math.random() * 68,
+          vx: -4 - Math.random() * 6,
+          vy: 2 + Math.random() * 4,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+
+      state.rainDrops = [];
+      for (let i = 0; i < 160; i++) {
+        state.rainDrops.push({
+          x: Math.random() * W,
+          y: Math.random() * H,
+          len: 10 + Math.random() * 12,
+          speed: 440 + Math.random() * 180
+        });
+      }
+
+      state.swampFish = [];
+      for (let i = 0; i < 7; i++) {
+        state.swampFish.push({
+          x: WORLD.swampStart + 40 + i * 62,
+          dir: i % 2 === 0 ? 1 : -1,
+          speed: 14 + Math.random() * 12
+        });
+      }
+
+      // Летучие мыши
+      state.bats = [];
+      for (let i = 0; i < 10; i++) {
+        state.bats.push({
+          x: -950 + i * 240,
+          yOff: -34 - Math.random() * 32,
+          vx: (i % 2 === 0 ? 1 : -1) * (18 + Math.random() * 14),
+          flap: Math.random() * 10
+        });
+      }
+
+      state.wastelandProps = [
+        { x: 265, type: 'barrel' },
+        { x: 350, type: 'sign' },
+        { x: 510, type: 'car' },
+        { x: 640, type: 'pole' },
+        { x: 770, type: 'ruin' },
+        { x: 960, type: 'deadtree' },
+        { x: 1120, type: 'car' },
+        { x: 1280, type: 'pole' },
+        { x: 1460, type: 'ruin' }
+      ];
+
+      // Тонкий ступенчатый пиксельный туман (задний слой у земли)
+      state.pixelFogWisps = [];
+      for (let i = 0; i < 42; i++) {
+        state.pixelFogWisps.push({
+          x: WORLD.minX + i * 76 + Math.random() * 30,
+          yOff: 3 + (i % 5) * 3.0,
+          w: 24 + (i % 4) * 12,
+          h: 2,
+          speed: 3 + (i % 3) * 2.0,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+
+      // Тонкий ступенчатый пиксельный туман (передний слой прямо над травой)
+      state.frontPixelFogWisps = [];
+      for (let i = 0; i < 30; i++) {
+        state.frontPixelFogWisps.push({
+          x: WORLD.minX + i * 105 + Math.random() * 45,
+          yOff: 2 + (i % 4) * 2.4,
+          w: 28 + (i % 3) * 14,
+          h: 2,
+          speed: 5.5 + (i % 3) * 2.8,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    function spawnWorker() {
+      state.workers.push({
+        x: WORLD.baseX - 20 - state.workers.length * 14,
+        dir: -1,
+        walkAnim: 0,
+        workTimer: 0
+      });
+    }
+
+    function createZombieObj(type, x, id = null) {
+      const dayScale = 1 + (state.day - 1) * 0.22;
+      const presets = {
+        walker: { hp: 55 * dayScale, speed: 24 + Math.random() * 8, dmg: 10, w: 12, h: 19, skin: '#65a30d', shirt: '#334155' },
+        runner: { hp: 38 * dayScale, speed: 46 + Math.random() * 10, dmg: 8, w: 11, h: 18, skin: '#84cc16', shirt: '#7f1d1d' },
+        brute:  { hp: 165 * dayScale, speed: 16, dmg: 22, w: 17, h: 24, skin: '#4d7c0f', shirt: '#1e293b' },
+        spitter:{ hp: 50 * dayScale, speed: 26, dmg: 12, w: 12, h: 19, skin: '#0d9488', shirt: '#134e4a' },
+        boss:   { hp: 460 * dayScale, speed: 15, dmg: 32, w: 22, h: 29, skin: '#3f6212', shirt: '#450a0a' }
+      };
+      const cfg = presets[type] || presets.walker;
+      return {
+        id: id || ('z_' + Math.random().toString(36).slice(2, 9)),
+        type,
+        x,
+        hp: cfg.hp,
+        maxHp: cfg.hp,
+        speed: cfg.speed,
+        dmg: cfg.dmg,
+        w: cfg.w,
+        h: cfg.h,
+        skin: cfg.skin,
+        shirt: cfg.shirt,
+        walkAnim: Math.random() * 6,
+        attackCooldown: 0,
+        hurtFlash: 0
+      };
+    }
+
+    function startNightWave() {
+      state.isNight = true;
+      state.phaseTimer = state.nightDuration;
+      state.zombiesToSpawn = 6 + state.day * 4;
+      state.spawnTimer = 1.5;
+      audio.zombieGroan();
+      addFloatingText(state.player.x, WORLD.groundY - 34, `НАСТУПАЕТ НОЧЬ ${state.day}!`, '#f87171');
+    }
+
+    function endNightWave() {
+      state.isNight = false;
+      state.day += 1;
+      state.phaseTimer = state.dayDuration;
+      state.zombies = [];
+      state.zombiesToSpawn = 0;
+      state.trees.forEach(t => { if (t.hp <= 0) t.hp = t.maxHp; });
+      state.rocks.forEach(r => { if (r.hp <= 0) r.hp = r.maxHp; });
+      addFloatingText(state.player.x, WORLD.groundY - 34, `РАССВЕТ! ДЕНЬ ${state.day}`, '#fde047');
+    }
+
+    function damageZombie(z, dmg, fromNetwork = false) {
+      if (!mp.isHost && !fromNetwork) {
+        broadcastNetwork({ type: 'ZOMBIE_HIT', zombieId: z.id, dmg });
+        z.hurtFlash = 0.12;
+        return;
+      }
+      z.hp -= dmg;
+      z.hurtFlash = 0.12;
+      audio.zombieHit();
+      spawnParticles(z.x, WORLD.groundY - z.h * 0.5, '#991b1b', 5, 55);
+      if (z.hp <= 0) {
+        const idx = state.zombies.indexOf(z);
+        if (idx >= 0) state.zombies.splice(idx, 1);
+        state.kills += 1;
+        const scrapGain = z.type === 'boss' ? 18 : (z.type === 'brute' ? 6 : 2);
+        state.res.scrap += scrapGain;
+        addFloatingText(z.x, WORLD.groundY - z.h - 6, `+${scrapGain} ЛОМ`, '#67e8f9');
+        if (mp.isHost) sendWorldSnapshot();
+      }
+    }
+
+    function spawnBulletVisual(x, y, angle, weaponId, isRemote = false) {
+      const w = WEAPONS_DATA.find(item => item.id === weaponId) || WEAPONS_DATA[0];
+      state.bullets.push({
+        x, y,
+        vx: Math.cos(angle) * w.speed,
+        vy: Math.sin(angle) * w.speed,
+        dmg: isRemote ? 0 : w.dmg,
+        color: w.color,
+        pierce: weaponId === 'railgun',
+        flame: weaponId === 'flamethrower',
+        life: weaponId === 'flamethrower' ? 0.32 : 0.75
+      });
+    }
+
+    function fireWeapon() {
+      const p = state.player;
+      const w = state.weapons[p.weaponIdx];
+      if (p.reloading || p.fireCooldown > 0 || p.submersion > 0.65) return;
+      if (w.mag <= 0) {
+        startReload();
+        return;
+      }
+      w.mag -= 1;
+      p.fireCooldown = w.rate;
+      audio.shoot(w.id);
+
+      const muzzleX = p.x + Math.cos(p.aimAngle) * 9;
+      const muzzleY = WORLD.groundY + p.y - 10 + Math.sin(p.aimAngle) * 9;
+
+      for (let i = 0; i < w.pellets; i++) {
+        const ang = p.aimAngle + (Math.random() - 0.5) * w.spread;
+        spawnBulletVisual(muzzleX, muzzleY, ang, w.id, false);
+        broadcastNetwork({ type: 'REMOTE_SHOOT', x: muzzleX, y: muzzleY, angle: ang, weaponId: w.id });
+      }
+      spawnParticles(muzzleX, muzzleY, w.color, 4, 45);
+      if (w.id === 'shotgun' || w.id === 'railgun') state.screenShake = 0.14;
+      if (w.mag <= 0) startReload();
+      updateHUD();
+    }
+
+    function startReload() {
+      const p = state.player;
+      const w = state.weapons[p.weaponIdx];
+      if (p.reloading || w.mag >= w.maxMag) return;
+      p.reloading = true;
+      p.reloadTimer = w.reloadTime;
+      audio.reload();
+      updateHUD();
+    }
+
+    function throwGrenade() {
+      const p = state.player;
+      if (p.grenades <= 0) return;
+      p.grenades -= 1;
+      state.grenades.push({
+        x: p.x + p.facing * 6,
+        y: WORLD.groundY + p.y - 12,
+        vx: Math.cos(p.aimAngle) * 210,
+        vy: Math.sin(p.aimAngle) * 210 - 95,
+        timer: 1.55
+      });
+      updateHUD();
+    }
+
+    function interactAction() {
+      const p = state.player;
+      const px = p.x;
+
+      if (px >= WORLD.dockStart && px <= WORLD.dockEnd) {
+        if (!p.fishing) {
+          p.fishing = true;
+          p.fishBite = false;
+          p.fishTimer = 2.4 + Math.random() * 2.5;
+          audio.splash();
+          addFloatingText(px, WORLD.groundY - 26, 'ЗАБРОСИЛИ УДОЧКУ...', '#5eead4');
+        } else if (p.fishBite) {
+          p.fishing = false;
+          p.fishBite = false;
+          state.res.rawFish += 1;
+          audio.splash();
+          addFloatingText(px, WORLD.groundY - 28, '+1 СЫРАЯ РЫБА!', '#2dd4bf');
+          broadcastNetwork({ type: 'RES_DELTA', rawFish: 1 });
+        } else {
+          p.fishing = false;
+          addFloatingText(px, WORLD.groundY - 26, 'СМОТАЛИ УДОЧКУ', '#94a3b8');
+        }
+        updateHUD();
+        return;
+      }
+
+      if (Math.abs(px - WORLD.campfireX) < 38) {
+        if (state.res.rawFish > 0) {
+          state.res.rawFish -= 1;
+          state.res.cookedFish += 1;
+          audio.cook();
+          spawnParticles(WORLD.campfireX, WORLD.groundY - 9, '#fb923c', 10, 40);
+          addFloatingText(WORLD.campfireX, WORLD.groundY - 24, '+1 ЖАРЕНАЯ РЫБА [F]', '#fde047');
+          broadcastNetwork({ type: 'RES_DELTA', rawFish: -1, cookedFish: 1 });
+          updateHUD();
+        } else {
+          addFloatingText(WORLD.campfireX, WORLD.groundY - 24, 'НУЖНА СЫРАЯ РЫБА С БОЛОТА', '#94a3b8');
+        }
+        return;
+      }
+
+      const crate = state.supplyCrates.find(c => !c.opened && Math.abs(px - c.x) < 32);
+      if (crate) {
+        crate.opened = true;
+        const scrap = 10 + Math.floor(Math.random() * 10);
+        const wood = 6 + Math.floor(Math.random() * 6);
+        state.res.scrap += scrap;
+        state.res.wood += wood;
+        p.grenades += 1;
+        audio.mine();
+        spawnParticles(crate.x, WORLD.groundY - 6, '#fde047', 12, 60);
+        addFloatingText(crate.x, WORLD.groundY - 22, `+${scrap} ЛОМ, +${wood} ДЕР, +1 ГРАН.`, '#fde047');
+        broadcastNetwork({ type: 'RES_DELTA', scrap, wood });
+        updateHUD();
+        return;
+      }
+
+      if (Math.abs(px - (WORLD.baseX + 24)) < 56) {
+        openBaseModal();
+        return;
+      }
+
+      if (Math.abs(px - WORLD.wallX) < 38 && state.wallHp < state.wallMaxHp) {
+        if (state.res.wood >= 3) {
+          state.res.wood -= 3;
+          state.wallHp = Math.min(state.wallMaxHp, state.wallHp + 45);
+          audio.chop();
+          addFloatingText(WORLD.wallX, WORLD.groundY - 26, 'ЧАСТОКОЛ ПОЧИНЕН', '#34d399');
+          broadcastNetwork({ type: 'RES_DELTA', wood: -3 });
+          updateHUD();
+        } else {
+          addFloatingText(WORLD.wallX, WORLD.groundY - 26, 'НУЖНО 3 ДЕРЕВА', '#f87171');
+        }
+        return;
+      }
+
+      const tree = state.trees.find(t => t.hp > 0 && Math.abs(px - t.x) < 30);
+      if (tree) {
+        tree.hp -= 1;
+        tree.shake = 0.25;
+        audio.chop();
+        spawnParticles(tree.x, WORLD.groundY - 14, '#78350f', 7, 50);
+        if (tree.hp <= 0) {
+          const gain = 6 + Math.floor(Math.random() * 4);
+          state.res.wood += gain;
+          addFloatingText(tree.x, WORLD.groundY - 26, `+${gain} ДЕРЕВО`, '#fbbf24');
+          broadcastNetwork({ type: 'RES_DELTA', wood: gain });
+        }
+        updateHUD();
+        return;
+      }
+
+      const rock = state.rocks.find(r => r.hp > 0 && Math.abs(px - r.x) < 30);
+      if (rock) {
+        rock.hp -= 1;
+        rock.shake = 0.25;
+        audio.mine();
+        spawnParticles(rock.x, WORLD.groundY - 8, '#94a3b8', 7, 55);
+        if (rock.hp <= 0) {
+          const gain = 5 + Math.floor(Math.random() * 4);
+          state.res.stone += gain;
+          addFloatingText(rock.x, WORLD.groundY - 22, `+${gain} КАМЕНЬ`, '#e2e8f0');
+          broadcastNetwork({ type: 'RES_DELTA', stone: gain });
+        }
+        updateHUD();
+      }
+    }
+
+    function eatCookedFish() {
+      const p = state.player;
+      if (state.res.cookedFish <= 0) return;
+      state.res.cookedFish -= 1;
+      p.hunger = Math.min(100, p.hunger + 40);
+      p.hp = Math.min(p.maxHp, p.hp + 25);
+      addFloatingText(p.x, WORLD.groundY + p.y - 26, '+25 HP • +40 СЫТОСТЬ', '#34d399');
+      broadcastNetwork({ type: 'RES_DELTA', cookedFish: -1 });
+      updateHUD();
+    }
+
+    function getUpgradesList() {
+      return [
+        {
+          id: 'base',
+          title: `УЛУЧШИТЬ ИЗБУ (УР.${state.baseLevel}/4)`,
+          desc: 'Укрепляет стены избы и увеличивает прочность убежища.',
+          costText: state.baseLevel >= 4 ? 'МАКСИМУМ' : `${18 * state.baseLevel} ДЕР, ${10 * state.baseLevel} КАМ`,
+          canBuy: state.baseLevel < 4 && state.res.wood >= 18 * state.baseLevel && state.res.stone >= 10 * state.baseLevel
+        },
+        {
+          id: 'wall',
+          title: `УКРЕПИТЬ ЧАСТОКОЛ (УР.${state.wallLevel}/3)`,
+          desc: 'Усиливает правый рубеж обороны и восстанавливает прочность.',
+          costText: state.wallLevel >= 3 ? 'МАКСИМУМ' : `${14 * state.wallLevel} ДЕР, ${8 * state.wallLevel} КАМ`,
+          canBuy: state.wallLevel < 3 && state.res.wood >= 14 * state.wallLevel && state.res.stone >= 8 * state.wallLevel
+        },
+        {
+          id: 'turret',
+          title: `АВТО-ТУРЕЛЬ (УР.${state.turretLevel}/3)`,
+          desc: 'Автоматически ведёт огонь по заражённым у баррикады.',
+          costText: state.turretLevel >= 3 ? 'МАКСИМУМ' : `${12 * (state.turretLevel + 1)} КАМ, ${22 * (state.turretLevel + 1)} ЛОМ`,
+          canBuy: state.turretLevel < 3 && state.res.stone >= 12 * (state.turretLevel + 1) && state.res.scrap >= 22 * (state.turretLevel + 1)
+        },
+        {
+          id: 'worker',
+          title: `НАНЯТЬ РАБОЧЕГО (${state.workers.length}/3)`,
+          desc: 'Днём ходит в лес и приносит дерево и камень на склад.',
+          costText: state.workers.length >= 3 ? 'МАКСИМУМ' : '15 ДЕР, 20 ЛОМ',
+          canBuy: state.workers.length < 3 && state.res.wood >= 15 && state.res.scrap >= 20
+        },
+        {
+          id: 'medkit',
+          title: 'БОЕПРИПАСЫ, АПТЕЧКА И ГРАНАТЫ',
+          desc: 'Восстанавливает +40 HP, перезаряжает всё оружие и даёт +2 гранаты.',
+          costText: '12 ЛОМ',
+          canBuy: state.res.scrap >= 12
+        },
+        ...state.weapons.slice(1).map((w, i) => ({
+          id: 'weapon_' + (i + 1),
+          title: `ОРУЖИЕ: ${w.name.replace(/\[\d\]\s*/, '')}`,
+          desc: w.unlocked ? 'Уже разблокировано в арсенале.' : 'Открывает новое мощное вооружение.',
+          costText: w.unlocked ? 'ОТКРЫТО' : `${w.cost} ЛОМ`,
+          canBuy: !w.unlocked && state.res.scrap >= w.cost
+        }))
+      ];
+    }
+
+    function applyUpgradeLogic(id) {
+      if (id === 'base' && state.baseLevel < 4) {
+        const wCost = 18 * state.baseLevel, sCost = 10 * state.baseLevel;
+        if (state.res.wood < wCost || state.res.stone < sCost) return;
+        state.res.wood -= wCost; state.res.stone -= sCost;
+        state.baseLevel += 1;
+        state.baseMaxHp += 120;
+        state.baseHp = state.baseMaxHp;
+      } else if (id === 'wall' && state.wallLevel < 3) {
+        const wCost = 14 * state.wallLevel, sCost = 8 * state.wallLevel;
+        if (state.res.wood < wCost || state.res.stone < sCost) return;
+        state.res.wood -= wCost; state.res.stone -= sCost;
+        state.wallLevel += 1;
+        state.wallMaxHp += 100;
+        state.wallHp = state.wallMaxHp;
+      } else if (id === 'turret' && state.turretLevel < 3) {
+        const sCost = 12 * (state.turretLevel + 1), scCost = 22 * (state.turretLevel + 1);
+        if (state.res.stone < sCost || state.res.scrap < scCost) return;
+        state.res.stone -= sCost; state.res.scrap -= scCost;
+        state.turretLevel += 1;
+      } else if (id === 'worker' && state.workers.length < 3) {
+        if (state.res.wood < 15 || state.res.scrap < 20) return;
+        state.res.wood -= 15; state.res.scrap -= 20;
+        spawnWorker();
+      } else if (id === 'medkit') {
+        if (state.res.scrap < 12) return;
+        state.res.scrap -= 12;
+        state.player.hp = Math.min(state.player.maxHp, state.player.hp + 40);
+        state.player.grenades += 2;
+        state.weapons.forEach(w => { w.mag = w.maxMag; });
+      } else if (id.startsWith('weapon_')) {
+        const idx = parseInt(id.split('_')[1], 10);
+        const w = state.weapons[idx];
+        if (!w || w.unlocked || state.res.scrap < w.cost) return;
+        state.res.scrap -= w.cost;
+        w.unlocked = true;
+        state.player.weaponIdx = idx;
+      }
+      audio.reload();
+      updateHUD();
+      if (state.modalOpen) renderUpgradeGrid();
+    }
+
+    function buyUpgrade(id) {
+      if (!mp.isHost && id !== 'medkit' && !id.startsWith('weapon_')) {
+        broadcastNetwork({ type: 'REQUEST_UPGRADE', upgradeId: id });
+        return;
+      }
+      applyUpgradeLogic(id);
+      if (mp.isHost) sendWorldSnapshot();
+    }
+
+    function renderUpgradeGrid() {
+      const grid = document.getElementById('upgradeGrid');
+      if (!grid) return;
+      grid.innerHTML = '';
+      getUpgradesList().forEach(u => {
+        const card = document.createElement('div');
+        card.className = 'p-3 rounded-lg bg-slate-950/90 border border-slate-800 flex flex-col justify-between gap-2';
+        card.innerHTML = `
+          <div>
+            <div class="mono text-xs font-bold text-amber-300">${u.title}</div>
+            <div class="text-[11px] text-slate-400 mt-1">${u.desc}</div>
+          </div>
+          <div class="flex items-center justify-between pt-2 border-t border-slate-800/80">
+            <span class="mono text-[11px] text-slate-300">${u.costText}</span>
+            <button onclick="buyUpgrade('${u.id}')" ${u.canBuy ? '' : 'disabled'}
+              class="btn-action mono px-3 py-1 rounded bg-amber-500 text-slate-950 font-bold text-[11px] cursor-pointer">
+              СОЗДАТЬ
+            </button>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    function openBaseModal() {
+      state.modalOpen = true;
+      renderUpgradeGrid();
+      document.getElementById('baseModal').classList.remove('hidden');
+    }
+
+    function closeBaseModal() {
+      state.modalOpen = false;
+      document.getElementById('baseModal').classList.add('hidden');
+    }
+
+    function openCoopModal() {
+      state.coopModalOpen = true;
+      document.getElementById('coopModal').classList.remove('hidden');
+    }
+
+    function closeCoopModal() {
+      state.coopModalOpen = false;
+      document.getElementById('coopModal').classList.add('hidden');
+    }
+
+    function triggerGameOver(reason) {
+      state.gameOver = true;
+      document.getElementById('gameOverReason').textContent = reason;
+      document.getElementById('statDays').textContent = Math.max(0, state.day - 1);
+      document.getElementById('statKills').textContent = state.kills;
+      document.getElementById('gameOverScreen').classList.remove('hidden');
+    }
+
+    function initPeerNetwork(onReadyCallback = null) {
+      const isSandboxed = window.location.protocol === 'about:' ||
+        window.location.href.includes('usercontent') ||
+        window.location.href.includes('srcdoc');
+      if (typeof Peer === 'undefined' || isSandboxed) {
+        initLocalBroadcastFallback('Локальный кооп (на GitHub Pages включится онлайн P2P)');
+        if (onReadyCallback) onReadyCallback();
+        return;
+      }
+      if (mp.peer && mp.roomCode) {
+        if (onReadyCallback) onReadyCallback();
+        return;
+      }
+      try {
+        mp.roomCode = generateRoomCode();
+        const fullId = 'lastfrontier_' + mp.roomCode;
+        mp.peer = new Peer(fullId, { debug: 0 });
+        mp.peer.on('open', () => {
+          document.getElementById('myRoomCodeInput').value = mp.roomCode;
+          document.getElementById('coopStatusBadge').textContent = `Комната ${mp.roomCode} активна! Передайте код другу.`;
+          if (onReadyCallback) onReadyCallback();
+        });
+        mp.peer.on('connection', (conn) => setupConnection(conn, true));
+        mp.peer.on('error', (err) => {
+          document.getElementById('coopStatusBadge').textContent = `Ошибка сети: ${err.type}`;
+        });
+      } catch (e) {
+        initLocalBroadcastFallback('Локальный режим');
+        if (onReadyCallback) onReadyCallback();
+      }
+    }
+// ... existing code ... -->
+    function startGame() {
+      audio.init();
+      document.getElementById('startScreen').classList.add('hidden');
+      state.running = true;
+    }
+
+    function startAsHost() {
+      mp.isHost = true;
+      startGame();
+      initPeerNetwork(() => {
+        if (mp.roomCode) {
+          addFloatingText(state.player.x, WORLD.groundY - 34, `КОД КОМНАТЫ: ${mp.roomCode}`, '#38bdf8');
+        }
+      });
+    }
+
+    function startAndJoin() {
+      const raw = document.getElementById('startJoinCodeInput').value.trim().toUpperCase();
+      if (!raw) {
+        document.getElementById('startErrorText').textContent = 'ВВЕДИТЕ КОД КОМНАТЫ ДРУГА';
+        return;
+      }
+      document.getElementById('startErrorText').textContent = '';
+      document.getElementById('joinRoomCodeInput').value = raw;
+      startGame();
+      initPeerNetwork(() => {
+        if (mp.peer) {
+          joinFriendRoom();
+          addFloatingText(state.player.x, WORLD.groundY - 34, `ПОДКЛЮЧЕНИЕ К ${raw}...`, '#22d3ee');
+        } else if (mp.bc) {
+          mp.isHost = false;
+          mp.bc.postMessage({ type: 'HELLO', sender: mp.roomCode });
+          addFloatingText(state.player.x, WORLD.groundY - 34, 'ПОДКЛЮЧЕНИЕ ПО СЕТИ ВКЛАДОК...', '#22d3ee');
+        }
+      });
+    }
+
+    function resetGame() {
+      document.getElementById('gameOverScreen').classList.add('hidden');
+      state.gameOver = false;
+      state.day = 1;
+      state.isNight = false;
+      state.phaseTimer = state.dayDuration;
+      state.kills = 0;
+      state.res = { wood: 15, stone: 5, scrap: 20, rawFish: 0, cookedFish: 1 };
+      state.baseLevel = 1;
+      state.baseMaxHp = 200;
+      state.baseHp = 200;
+      state.wallLevel = 1;
+      state.wallMaxHp = 120;
+      state.wallHp = 120;
+      state.turretLevel = 0;
+      state.workers = [];
+      state.zombies = [];
+      state.bullets = [];
+      state.grenades = [];
+      state.weapons = JSON.parse(JSON.stringify(WEAPONS_DATA));
+      Object.assign(state.player, {
+        x: -24, y: 0, vx: 0, vy: 0, onGround: true, hp: 100, hunger: 100, stamina: 100,
+        submersion: 0, drownTick: 0, weaponIdx: 0, grenades: 2, fishing: false
+      });
+      initWorldEntities();
+      updateHUD();
+    }
+
+    // =========================================================================
+    // 5. SIMULATION & PHYSICS UPDATE
+    // =========================================================================
+    function update(dt) {
+      state.time += dt;
+      if (!state.running || state.gameOver) return;
+
+      const p = state.player;
+      const gy = WORLD.groundY;
+
+      // Случайная смена погоды
+      state.weather.timer -= dt;
+      if (state.weather.timer <= 0) {
+        const modes = ['CLEAR', 'FOG', 'RAIN'];
+        const others = modes.filter(m => m !== state.weather.current);
+        state.weather.current = others[Math.floor(Math.random() * others.length)];
+        state.weather.timer = 35 + Math.random() * 35;
+      }
+
+      const targetFog = state.weather.current === 'FOG' ? 1.0 : (state.weather.current === 'RAIN' ? 0.65 : 0.4);
+      const targetRain = state.weather.current === 'RAIN' ? 1.0 : 0.0;
+      const targetSun = state.weather.current === 'CLEAR' ? 1.0 : 0.0;
+      state.weather.fogStrength += (targetFog - state.weather.fogStrength) * dt * 0.6;
+      state.weather.rainStrength += (targetRain - state.weather.rainStrength) * dt * 0.8;
+      state.weather.sunStrength += (targetSun - state.weather.sunStrength) * dt * 0.8;
+
+      if (state.weather.rainStrength > 0.35) {
+        state.lightningTimer -= dt;
+        if (state.lightningTimer <= 0) {
+          state.lightningTimer = 9 + Math.random() * 14;
+          state.lightningAlpha = 0.65;
+          audio.thunder();
+        }
+      }
+      if (state.lightningAlpha > 0) state.lightningAlpha = Math.max(0, state.lightningAlpha - dt * 2.2);
+
+      // Цикл дня и ночи
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        if (!state.isNight) startNightWave();
+        else endNightWave();
+      }
+
+      // Голод и регенерация
+      p.hunger = Math.max(0, p.hunger - dt * 0.42);
+      if (p.hunger <= 0) p.hp -= dt * 2.5;
+      else if (p.hunger > 70 && p.hp < p.maxHp && p.submersion < 0.4) p.hp = Math.min(p.maxHp, p.hp + dt * 1.4);
+
+      // Медленное, весомое движение персонажа
+      const inDeepWater = p.x < WORLD.dockStart;
+      const sprinting = (keys['ShiftLeft'] || keys['ShiftRight']) && p.stamina > 5 && !inDeepWater;
+      const moveLeft = keys['KeyA'] || keys['ArrowLeft'];
+      const moveRight = keys['KeyD'] || keys['ArrowRight'];
+      let moveDir = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
+
+      if (moveDir !== 0 && p.fishing) p.fishing = false;
+
+      if (sprinting && moveDir !== 0) p.stamina = Math.max(0, p.stamina - dt * 24);
+      else p.stamina = Math.min(100, p.stamina + dt * 14);
+
+      const maxSpeed = inDeepWater ? 32 : (sprinting ? 98 : 65);
+      const targetVx = moveDir * maxSpeed;
+      p.vx += (targetVx - p.vx) * Math.min(1, dt * 12);
+      p.x = Math.max(WORLD.minX + 20, Math.min(WORLD.maxX - 20, p.x + p.vx * dt));
+
+      if (Math.abs(p.vx) > 4) {
+        p.walkAnim += dt * (sprinting ? 13 : 9);
+        if (p.onGround && !inDeepWater) {
+          p.stepSoundTimer -= dt;
+          if (p.stepSoundTimer <= 0) {
+            p.stepSoundTimer = sprinting ? 0.28 : 0.42;
+            audio.step();
+          }
+        }
+      } else {
+        p.walkAnim = 0;
+      }
+
+      // Погружение в болото и прыжок
+      if (inDeepWater) {
+        p.onGround = false;
+        p.submersion = Math.min(1.0, p.submersion + dt * 0.42);
+        if (keys['Space'] || keys['KeyW'] || keys['ArrowUp']) {
+          p.submersion = Math.max(0.18, p.submersion - dt * 0.95);
+        }
+        p.y = p.submersion * 15;
+        p.vy = 0;
+
+        p.bubbleTimer -= dt;
+        if (p.bubbleTimer <= 0) {
+          p.bubbleTimer = 0.45;
+          state.waterBubbles.push({ x: p.x + (Math.random() - 0.5) * 6, y: gy + p.y - 12, life: 0.9 });
+          state.waterRipples.push({ x: p.x, r: 1, life: 0.8 });
+          if (p.submersion > 0.65) audio.bubble();
+        }
+
+        if (p.submersion > 0.65) {
+          p.drownTick += dt;
+          if (p.drownTick >= 0.75) {
+            p.drownTick = 0;
+            p.hp -= 8;
+            p.hurtFlash = 0.15;
+          }
+        }
+      } else {
+        p.submersion = Math.max(0, p.submersion - dt * 2.5);
+        if ((keys['Space'] || keys['KeyW'] || keys['ArrowUp']) && p.onGround) {
+          p.vy = -175;
+          p.onGround = false;
+        }
+        p.vy += 520 * dt;
+        p.y += p.vy * dt;
+        if (p.y >= 0) {
+          p.y = 0;
+          p.vy = 0;
+          p.onGround = true;
+        }
+      }
+
+      // Прицеливание
+      const scrPlayer = worldToScreen(p.x, gy + p.y - 10);
+      p.aimAngle = Math.atan2(mouse.y - scrPlayer.y, mouse.x - scrPlayer.x);
+      p.facing = Math.cos(p.aimAngle) >= 0 ? 1 : -1;
+
+      if (p.fireCooldown > 0) p.fireCooldown -= dt;
+      if (p.hurtFlash > 0) p.hurtFlash -= dt;
+      if (p.reloading) {
+        p.reloadTimer -= dt;
+        if (p.reloadTimer <= 0) {
+          p.reloading = false;
+          const w = state.weapons[p.weaponIdx];
+          w.mag = w.maxMag;
+          updateHUD();
+        }
+      }
+      if (mouse.down && !state.modalOpen && !state.coopModalOpen) fireWeapon();
+
+      // Рыбалка
+      if (p.fishing) {
+        p.fishTimer -= dt;
+        if (p.fishTimer <= 0 && !p.fishBite) {
+          p.fishBite = true;
+          audio.splash();
+          state.waterRipples.push({ x: p.x - 14, r: 1, life: 1.0 });
+          addFloatingText(p.x, gy - 32, 'КЛЮЁТ! ЖМИ [E]', '#2dd4bf');
+        }
+      }
+
+      // Рабочие
+      state.workers.forEach(wk => {
+        if (state.isNight) {
+          const targetX = WORLD.baseX - 10;
+          if (Math.abs(wk.x - targetX) > 4) {
+            wk.dir = targetX > wk.x ? 1 : -1;
+            wk.x += wk.dir * 42 * dt;
+            wk.walkAnim += dt * 8;
+          }
+        } else {
+          wk.x += wk.dir * 34 * dt;
+          wk.walkAnim += dt * 7;
+          if (wk.x < WORLD.forestStart + 90) wk.dir = 1;
+          if (wk.x > WORLD.baseX - 30) {
+            wk.dir = -1;
+            wk.workTimer += 1;
+            if (wk.workTimer >= 2) {
+              wk.workTimer = 0;
+              state.res.wood += 3;
+              state.res.stone += 2;
+              addFloatingText(WORLD.baseX - 24, gy - 26, '+3 ДЕР, +2 КАМ (РАБОЧИЙ)', '#fbbf24');
+            }
+          }
+        }
+      });
+
+      // Авто-турель
+      if (state.turretLevel > 0 && state.zombies.length > 0) {
+        state.turretCooldown -= dt;
+        if (state.turretCooldown <= 0) {
+          const target = state.zombies.reduce((best, z) => (!best || z.x < best.x) ? z : best, null);
+          if (target && target.x - WORLD.turretX < 260) {
+            state.turretCooldown = Math.max(0.22, 0.72 - state.turretLevel * 0.16);
+            const ang = Math.atan2((gy - target.h * 0.5) - (gy - 18), target.x - (WORLD.turretX + 8));
+            spawnBulletVisual(WORLD.turretX + 10, gy - 18, ang, 'rifle', false);
+            audio.shoot('pistol');
+          }
+        }
+      }
+
+      // Спавн и движение зомби (только у хоста)
+      if (mp.isHost) {
+        if (state.isNight && state.zombiesToSpawn > 0) {
+          state.spawnTimer -= dt;
+          if (state.spawnTimer <= 0) {
+            state.zombiesToSpawn -= 1;
+            state.spawnTimer = Math.max(0.9, 3.0 - state.day * 0.25);
+            const roll = Math.random();
+            let type = 'walker';
+            if (state.zombiesToSpawn === 0 && state.day % 2 === 0) type = 'boss';
+            else if (roll > 0.82 && state.day >= 2) type = 'brute';
+            else if (roll > 0.62) type = 'runner';
+            else if (roll > 0.48 && state.day >= 2) type = 'spitter';
+            state.zombies.push(createZombieObj(type, WORLD.wastelandStart + 360 + Math.random() * 180));
+          }
+        }
+
+        state.zombies.forEach(z => {
+          z.walkAnim += dt * (z.speed * 0.22);
+          if (z.hurtFlash > 0) z.hurtFlash -= dt;
+          if (z.attackCooldown > 0) z.attackCooldown -= dt;
+
+          const stopWall = state.wallHp > 0 && z.x <= WORLD.wallX + 12 && z.x > WORLD.wallX - 10;
+          const stopBase = z.x <= WORLD.baseX + 42;
+          const nearPlayer = Math.abs(z.x - p.x) < 13;
+
+          if (nearPlayer) {
+            if (z.attackCooldown <= 0) {
+              z.attackCooldown = 1.05;
+              p.hp -= z.dmg;
+              p.hurtFlash = 0.16;
+              state.screenShake = 0.12;
+            }
+          } else if (stopWall) {
+            if (z.attackCooldown <= 0) {
+              z.attackCooldown = 1.1;
+              state.wallHp = Math.max(0, state.wallHp - z.dmg);
+              spawnParticles(WORLD.wallX, gy - 12, '#78350f', 5, 40);
+            }
+          } else if (stopBase) {
+            if (z.attackCooldown <= 0) {
+              z.attackCooldown = 1.15;
+              state.baseHp = Math.max(0, state.baseHp - z.dmg);
+              spawnParticles(WORLD.baseX + 35, gy - 14, '#78350f', 5, 40);
+            }
+          } else {
+            z.x -= z.speed * dt;
+          }
+        });
+
+        if (state.isNight && state.zombiesToSpawn === 0 && state.zombies.length === 0) {
+          endNightWave();
+        }
+      }
+
+      // Пули и гранаты
+      for (let i = state.bullets.length - 1; i >= 0; i--) {
+        const b = state.bullets[i];
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.life -= dt;
+        let hit = false;
+        if (b.dmg > 0) {
+          for (let j = state.zombies.length - 1; j >= 0; j--) {
+            const z = state.zombies[j];
+            if (Math.abs(b.x - z.x) < z.w * 0.6 && b.y >= gy - z.h - 2 && b.y <= gy + 2) {
+              damageZombie(z, b.dmg, false);
+              if (!b.pierce) { hit = true; break; }
+            }
+          }
+        }
+        if (hit || b.life <= 0 || b.y > gy) state.bullets.splice(i, 1);
+      }
+
+      for (let i = state.grenades.length - 1; i >= 0; i--) {
+        const g = state.grenades[i];
+        g.vy += 460 * dt;
+        g.x += g.vx * dt;
+        g.y += g.vy * dt;
+        if (g.y >= gy - 2) { g.y = gy - 2; g.vy *= -0.45; g.vx *= 0.65; }
+        g.timer -= dt;
+        if (g.timer <= 0) {
+          audio.explosion();
+          state.screenShake = 0.28;
+          spawnParticles(g.x, g.y - 4, '#fb923c', 22, 130);
+          state.zombies.slice().forEach(z => {
+            if (Math.abs(z.x - g.x) < 68) damageZombie(z, 135, false);
+          });
+          state.grenades.splice(i, 1);
+        }
+      }
+
+      // Движение пиксельного тумана, пепла, летучих мышей и падающих звёзд
+      state.pixelFogWisps.forEach(fw => {
+        fw.x += fw.speed * dt;
+        if (fw.x > WORLD.maxX + 120) fw.x = WORLD.minX - 120;
+      });
+      state.frontPixelFogWisps.forEach(fw => {
+        fw.x += fw.speed * dt;
+        if (fw.x > WORLD.maxX + 140) fw.x = WORLD.minX - 140;
+      });
+
+      state.ashMotes.forEach(am => {
+        am.x += am.vx * dt;
+        am.yOff += am.vy * dt;
+        if (am.yOff > -1) {
+          am.yOff = -65 - Math.random() * 15;
+          am.x = p.x + (Math.random() - 0.5) * 420;
+        }
+      });
+
+      state.shootingStarTimer -= dt;
+      if (state.shootingStarTimer <= 0) {
+        state.shootingStarTimer = 7 + Math.random() * 11;
+        state.shootingStars.push({
+          x: Math.random() * W * 0.8 + W * 0.1,
+          y: Math.random() * H * 0.22 + 15,
+          vx: -240 - Math.random() * 140,
+          vy: 85 + Math.random() * 55,
+          life: 0.45
+        });
+      }
+      for (let i = state.shootingStars.length - 1; i >= 0; i--) {
+        const st = state.shootingStars[i];
+        st.x += st.vx * dt;
+        st.y += st.vy * dt;
+        st.life -= dt;
+        if (st.life <= 0) state.shootingStars.splice(i, 1);
+      }
+
+      state.bats.forEach(b => {
+        b.x += b.vx * dt;
+        b.flap += dt * 13;
+        if (b.x > WORLD.maxX + 120) b.x = WORLD.minX - 120;
+        if (b.x < WORLD.minX - 120) b.x = WORLD.maxX + 120;
+      });
+      state.swampFish.forEach(f => {
+        f.x += f.dir * f.speed * dt;
+        if (f.x < WORLD.swampStart + 25) f.dir = 1;
+        if (f.x > WORLD.swampEnd - 25) f.dir = -1;
+      });
+
+      if (state.weather.rainStrength > 0.05) {
+        state.rainDrops.forEach(rd => {
+          rd.x -= 65 * dt;
+          rd.y += rd.speed * dt;
+          if (rd.y > gy) {
+            if (Math.random() < 0.35) state.splashes.push({ x: rd.x, y: gy, life: 0.2 });
+            rd.y = -15;
+            rd.x = Math.random() * (W + 140);
+          }
+          if (rd.x < -20) rd.x += W + 40;
+        });
+      }
+
+      for (let i = state.splashes.length - 1; i >= 0; i--) {
+        state.splashes[i].life -= dt;
+        if (state.splashes[i].life <= 0) state.splashes.splice(i, 1);
+      }
+      for (let i = state.waterBubbles.length - 1; i >= 0; i--) {
+        state.waterBubbles[i].y -= 10 * dt;
+        state.waterBubbles[i].life -= dt;
+        if (state.waterBubbles[i].life <= 0) state.waterBubbles.splice(i, 1);
+      }
+      for (let i = state.waterRipples.length - 1; i >= 0; i--) {
+        state.waterRipples[i].r += 8 * dt;
+        state.waterRipples[i].life -= dt;
+        if (state.waterRipples[i].life <= 0) state.waterRipples.splice(i, 1);
+      }
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const pt = state.particles[i];
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.vy += 180 * dt;
+        pt.life -= dt;
+        if (pt.life <= 0) state.particles.splice(i, 1);
+      }
+      for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+        state.floatingTexts[i].y -= 16 * dt;
+        state.floatingTexts[i].life -= dt;
+        if (state.floatingTexts[i].life <= 0) state.floatingTexts.splice(i, 1);
+      }
+      state.trees.forEach(t => { if (t.shake > 0) t.shake = Math.max(0, t.shake - dt); });
+      state.rocks.forEach(r => { if (r.shake > 0) r.shake = Math.max(0, r.shake - dt); });
+
+      // Очень близкая кинематографичная камера (zoom = 6.35 - 6.8)
+      const targetZoom = p.x < -220 ? 6.8 : 6.35;
+      state.camera.zoom += (targetZoom - state.camera.zoom) * Math.min(1, dt * 4);
+      state.camera.x += (p.x + p.facing * 8 - state.camera.x) * Math.min(1, dt * 6);
+      if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt);
+
+      // Сетевая синхронизация
+      mp.syncTimer += dt;
+      if (mp.syncTimer >= 0.08) {
+        mp.syncTimer = 0;
+        broadcastNetwork({
+          type: 'PLAYER_STATE',
+          x: p.x, y: p.y, facing: p.facing, aimAngle: p.aimAngle,
+          weaponId: state.weapons[p.weaponIdx].id, walkAnim: p.walkAnim,
+          hp: p.hp, submersion: p.submersion, name: p.name
+        });
+        if (mp.isHost) sendWorldSnapshot();
+      }
+
+      if (p.hp <= 0) triggerGameOver(p.submersion > 0.65 ? 'Вы утонули в топком болоте.' : 'Выживший погиб в бою.');
+      else if (state.baseHp <= 0) triggerGameOver('Заражённые разрушили вашу избу.');
+
+      updateHUD();
+    }
+
+    // =========================================================================
+    // 6. MAIN CRISP PIXEL RENDERER (ZERO BLUR, STEPPED PIXEL FOG, GOD RAYS)
+    // =========================================================================
+    function render() {
+      const gy = WORLD.groundY;
+      const wth = state.weather;
+
+      ctx.save();
+      ctx.scale(DPR, DPR);
+      ctx.imageSmoothingEnabled = false;
+
+      // Мрачное тёмное небо с атмосферным градиентом горизонта
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, gy);
+      if (state.isNight) {
+        skyGrad.addColorStop(0, '#010205');
+        skyGrad.addColorStop(0.55, '#050811');
+        skyGrad.addColorStop(1, '#0c1322');
+      } else if (wth.current === 'RAIN') {
+        skyGrad.addColorStop(0, '#04070d');
+        skyGrad.addColorStop(0.55, '#0b111c');
+        skyGrad.addColorStop(1, '#141e2e');
+      } else if (wth.current === 'FOG') {
+        skyGrad.addColorStop(0, '#070b14');
+        skyGrad.addColorStop(0.55, '#101826');
+        skyGrad.addColorStop(1, '#1c283a');
+      } else {
+        skyGrad.addColorStop(0, '#070d18');
+        skyGrad.addColorStop(0.55, '#101b2c');
+        skyGrad.addColorStop(1, '#1e2c3f');
+      }
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, W, gy);
+
+      // Мерцающие и падающие звёзды
+      ctx.fillStyle = state.isNight ? 'rgba(226, 232, 240, 0.55)' : 'rgba(226, 232, 240, 0.16)';
+      for (let st = 0; st < 48; st++) {
+        const sx = pxGrid((st * 173 + 41) % W, 2);
+        const sy = pxGrid((st * 97 + 19) % Math.max(40, gy * 0.52), 2);
+        const twinkle = Math.sin(state.time * 2.5 + st) > 0.2 ? 2 : 1;
+        ctx.fillRect(sx, sy, twinkle, twinkle);
+      }
+      state.shootingStars.forEach(ss => {
+        ctx.fillStyle = `rgba(254, 240, 138, ${Math.min(1, ss.life * 2)})`;
+        ctx.fillRect(pxGrid(ss.x, 2), pxGrid(ss.y, 2), 6, 2);
+        ctx.fillRect(pxGrid(ss.x + 6, 2), pxGrid(ss.y - 2, 2), 8, 2);
+      });
+
+      // Объёмные пиксельные световые лучи (God Rays)
+      const rayAlpha = state.isNight ? 0.032 : (wth.sunStrength > 0.2 ? 0.055 : 0.028);
+      ctx.fillStyle = state.isNight ? `rgba(148, 163, 184, ${rayAlpha})` : `rgba(253, 224, 71, ${rayAlpha})`;
+      for (let r = 0; r < 5; r++) {
+        const rx = pxGrid(W * (0.14 + r * 0.19) - (state.camera.x * 0.03) % 80, 4);
+        for (let stepY = 0; stepY < gy; stepY += 8) {
+          const shiftX = pxGrid(stepY * 0.22, 4);
+          ctx.fillRect(rx - shiftX, stepY, 26, 8);
+        }
+      }
+
+      // Вспышка молнии
+      if (state.lightningAlpha > 0) {
+        ctx.fillStyle = `rgba(226, 232, 240, ${state.lightningAlpha * 0.42})`;
+        ctx.fillRect(0, 0, W, gy);
+      }
+
+      // Пиксельное Солнце / Луна
+      const orbX = pxGrid(W * 0.78, 4);
+      const orbY = pxGrid(H * 0.16, 4);
+      if (!state.isNight && wth.sunStrength > 0.2) {
+        ctx.fillStyle = `rgba(253, 224, 71, ${0.14 * wth.sunStrength})`;
+        ctx.fillRect(orbX - 24, orbY - 24, 48, 48);
+        ctx.fillStyle = `rgba(253, 224, 71, ${0.78 * wth.sunStrength})`;
+        ctx.fillRect(orbX - 12, orbY - 12, 24, 24);
+      } else if (state.isNight) {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
+        ctx.fillRect(orbX - 18, orbY - 18, 36, 36);
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
+        ctx.fillRect(orbX - 10, orbY - 10, 20, 20);
+      }
+
+      // Пиксельные облака
+      ctx.fillStyle = state.isNight ? 'rgba(15, 23, 42, 0.48)' : 'rgba(30, 41, 59, 0.38)';
+      for (let c = 0; c < 6; c++) {
+        const cx = pxGrid(((c * 290 + state.time * 4 - state.camera.x * 0.05) % (W + 240) + (W + 240)) % (W + 240) - 120, 4);
+        const cy = pxGrid(H * 0.11 + (c % 3) * 26, 4);
+        ctx.fillRect(cx, cy, 88, 8);
+        ctx.fillRect(cx + 16, cy - 6, 52, 6);
+      }
+
+      // Многослойный детализированный задний фон
+      drawDetailedParallaxBackground(gy);
+
+      // Камера мира
+      ctx.save();
+      const shakeX = state.screenShake > 0 ? (Math.random() - 0.5) * 6 : 0;
+      const shakeY = state.screenShake > 0 ? (Math.random() - 0.5) * 6 : 0;
+      ctx.translate(W / 2 + shakeX, gy + shakeY);
+      ctx.scale(state.camera.zoom, state.camera.zoom);
+      ctx.translate(-state.camera.x, -gy);
+
+      // Почва и подземный срез
+      ctx.fillStyle = '#030509';
+      ctx.fillRect(WORLD.minX, gy, WORLD.maxX - WORLD.minX, 120);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(WORLD.minX, gy, WORLD.maxX - WORLD.minX, 3.2);
+      ctx.fillStyle = '#14532d';
+      ctx.fillRect(WORLD.dockEnd, gy - 0.8, WORLD.wastelandStart - WORLD.dockEnd, 1.8);
+
+      // Живая трава на земле
+      for (let gx = WORLD.dockEnd + 3; gx < WORLD.wastelandStart; gx += 3.8) {
+        const hash = Math.abs(Math.sin(gx * 17.3));
+        const gh = 1.6 + hash * 2.8;
+        const sway = Math.sin(state.time * 2.4 + gx * 0.25) * 0.8;
+        ctx.strokeStyle = hash > 0.55 ? '#166534' : (hash > 0.25 ? '#15803d' : '#3f6212');
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + sway, gy - gh);
+        ctx.stroke();
+      }
+
+      // Папоротники и грибы
+      state.ferns.forEach(fn => {
+        const sw = Math.sin(state.time * 2 + fn.phase) * 0.6;
+        ctx.fillStyle = '#14532d';
+        ctx.fillRect(fn.x - fn.size + sw, gy - fn.size * 0.8, fn.size * 2, 1.2);
+        ctx.fillStyle = '#166534';
+        ctx.fillRect(fn.x - fn.size * 0.6 + sw, gy - fn.size * 1.3, fn.size * 1.2, 1.2);
+      });
+      state.mushrooms.forEach(ms => {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(ms.x - 0.6, gy - 2.2, 1.2, 2.2);
+        ctx.fillStyle = ms.glow ? '#2dd4bf' : '#991b1b';
+        ctx.fillRect(ms.x - 1.5, gy - 3.4, 3, 1.4);
+      });
+
+      // Зоны мира
+      drawSwampZone(gy);
+      drawForestAndRocks(gy);
+      drawWastelandProps(gy);
+
+      // Лёгкий ступенчатый пиксельный туман НА ЗАДНЕМ ПЛАНЕ (у самой земли)
+      drawPixelFogLayer(state.pixelFogWisps, gy, 0.06 + wth.fogStrength * 0.08);
+
+      // Свечки на столбиках
+      state.candles.forEach(cx => {
+        ctx.fillStyle = '#291207';
+        ctx.fillRect(cx - 1, gy - 7, 2, 7);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(cx - 1.2, gy - 9.5, 2.4, 2.5);
+      });
+
+      // Ящики лута
+      state.supplyCrates.forEach(cr => {
+        ctx.fillStyle = cr.opened ? '#1e293b' : '#78350f';
+        ctx.fillRect(cr.x - 6, gy - 7, 12, 7);
+        if (!cr.opened) {
+          ctx.fillStyle = '#eab308';
+          ctx.fillRect(cr.x - 6, gy - 4.5, 12, 1.4);
+        }
+      });
+
+      drawCampfire(gy);
+      drawBaseAndTower(gy);
+      drawBarricadeAndTurret(gy);
+
+      // Рабочие
+      state.workers.forEach(wk => {
+        drawCharacter(wk.x, gy, wk.dir, wk.dir > 0 ? 0 : Math.PI, wk.walkAnim, false, '#d97706', 0);
+      });
+
+      // Союзники
+      mp.remotePlayers.forEach(rp => {
+        drawCharacter(rp.x, gy + rp.y, rp.facing, rp.aimAngle, rp.walkAnim, false, rp.cloakColor, rp.submersion);
+      });
+
+      // Локальный игрок
+      const p = state.player;
+      drawCharacter(p.x, gy + p.y, p.facing, p.aimAngle, p.walkAnim, p.hurtFlash > 0, '#dc2626', p.submersion);
+
+      // Леска при рыбалке
+      if (p.fishing) {
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.7)';
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 4, gy - 12);
+        ctx.lineTo(p.x - 16, gy + (p.fishBite ? Math.sin(state.time * 28) * 1.5 : 0));
+        ctx.stroke();
+      }
+
+      // Поверхностный слой воды поверх ног при погружении
+      if (p.submersion > 0.05) {
+        ctx.fillStyle = 'rgba(4, 47, 46, 0.68)';
+        ctx.fillRect(WORLD.swampStart, gy, WORLD.dockStart - WORLD.swampStart, 22);
+      }
+
+      drawZombies(gy);
+
+      // Пули и гранаты
+      state.bullets.forEach(b => {
+        ctx.fillStyle = b.color;
+        ctx.fillRect(b.x - 2, b.y - 0.8, 4, 1.6);
+      });
+      state.grenades.forEach(g => {
+        ctx.fillStyle = '#15803d';
+        ctx.fillRect(g.x - 2, g.y - 2, 4, 4);
+      });
+
+      // Частицы, пепел и светлячки
+      state.particles.forEach(pt => {
+        ctx.fillStyle = pt.color;
+        ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+        ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
+      });
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+      state.ashMotes.forEach(am => {
+        const ax = am.x + Math.sin(state.time * 2 + am.phase) * 3;
+        ctx.fillRect(ax, gy + am.yOff, 1, 1);
+      });
+
+      state.fireflies.forEach(ff => {
+        const pulse = 0.35 + 0.65 * Math.sin(state.time * 3 + ff.phase);
+        ctx.fillStyle = `rgba(190, 242, 100, ${pulse * 0.85})`;
+        ctx.fillRect(ff.x + Math.sin(state.time + ff.phase) * 4, gy + ff.yOff, 1.3, 1.3);
+      });
+
+      // Летучие мыши
+      ctx.fillStyle = '#090d16';
+      state.bats.forEach(bt => {
+        const wing = Math.sin(bt.flap) > 0 ? -1.4 : 1.4;
+        ctx.fillRect(bt.x - 2, gy + bt.yOff + wing, 1.5, 1);
+        ctx.fillRect(bt.x - 0.5, gy + bt.yOff, 1.2, 1.2);
+        ctx.fillRect(bt.x + 0.8, gy + bt.yOff + wing, 1.5, 1);
+      });
+
+      // Тонкий, полупрозрачный пиксельный туман НА ПЕРЕДНЕМ ПЛАНЕ (низко у земли, не перекрывает обзор)
+      drawPixelFogLayer(state.frontPixelFogWisps, gy, 0.05 + wth.fogStrength * 0.07);
+
+      ctx.restore();
+
+      // Экранный пиксельный дождь
+      if (wth.rainStrength > 0.05) {
+        ctx.fillStyle = `rgba(148, 163, 184, ${0.42 * wth.rainStrength})`;
+        state.rainDrops.forEach(rd => {
+          const rx = pxGrid(rd.x, 2);
+          const ry = pxGrid(rd.y, 2);
+          ctx.fillRect(rx, ry, 2, pxGrid(rd.len, 2));
+        });
+
+        ctx.fillStyle = `rgba(203, 213, 225, ${0.5 * wth.rainStrength})`;
+        state.splashes.forEach(sp => {
+          const sx = pxGrid(sp.x, 2);
+          const sy = pxGrid(sp.y, 2);
+          ctx.fillRect(sx - 4, sy - 2, 2, 2);
+          ctx.fillRect(sx + 2, sy - 2, 2, 2);
+        });
+      }
+
+      renderAtmosphereAndLighting();
+      ctx.restore();
+      renderWorldPrompts();
+    }
+
+    // Ступенчатый пиксельный туман (чёткие прямоугольные полоски на пиксельной сетке без размытия)
+    function drawPixelFogLayer(wisps, gy, alpha) {
+      if (alpha <= 0.01) return;
+      ctx.fillStyle = `rgba(165, 180, 198, ${alpha.toFixed(3)})`;
+      wisps.forEach(fw => {
+        const bob = Math.sin(state.time * 1.1 + fw.phase) > 0 ? 0 : 2;
+        const x = pxGrid(fw.x, 2);
+        const y = pxGrid(gy - fw.yOff + bob, 2);
+        const w = pxGrid(fw.w, 2);
+        const h = pxGrid(fw.h, 2);
+
+        ctx.fillRect(x, y, w, h);
+        ctx.fillRect(x + 4, y - 2, Math.max(6, w - 10), 2);
+        ctx.fillRect(x - 6, y + 2, 8, 2);
+      });
+    }
+
+    function drawDetailedParallaxBackground(gy) {
+      const night = state.isNight;
+
+      // Слой 1: Пиксельные далёкие горы (параллакс 0.08)
+      ctx.fillStyle = night ? '#03050a' : '#080e18';
+      const mStep = 24;
+      const mShift = pxGrid(((state.camera.x * 0.08) % mStep + mStep) % mStep, 4);
+      const mStart = Math.floor((state.camera.x * 0.08) / mStep) - 2;
+      for (let i = 0; i <= Math.ceil(W / mStep) + 4; i++) {
+        const idx = mStart + i;
+        const mx = pxGrid(i * mStep - mShift - mStep * 2, 4);
+        const mh = pxGrid(64 + Math.abs(Math.sin(idx * 0.65)) * 48, 4);
+        ctx.fillRect(mx, gy - mh, mStep, mh);
+      }
+
+      // Слой 2: Силуэты заброшенного города с антеннами и разбитыми окнами (параллакс 0.16)
+      const bStep = 76;
+      const bShift = pxGrid(((state.camera.x * 0.16) % bStep + bStep) % bStep, 2);
+      const bStartIdx = Math.floor((state.camera.x * 0.16) / bStep) - 2;
+      for (let i = 0; i <= Math.ceil(W / bStep) + 4; i++) {
+        const idx = bStartIdx + i;
+        const bx = pxGrid(i * bStep - bShift - bStep * 2, 2);
+        const seed = Math.abs(Math.sin(idx * 12.9898) * 43758.5453);
+        const frac = seed - Math.floor(seed);
+        const bw = pxGrid(42 + Math.floor(frac * 26), 2);
+        const bh = pxGrid(48 + Math.floor(((idx * 23) % 7 + 7) % 7 * 13), 2);
+        const by = gy - bh;
+
+        ctx.fillStyle = night ? '#050811' : '#0b121e';
+        ctx.fillRect(bx, by, bw, bh);
+
+        if (frac > 0.45) {
+          ctx.fillRect(bx + 6, by - 8, pxGrid(bw * 0.45, 2), 8);
+          ctx.fillRect(bx + pxGrid(bw * 0.28, 2), by - 22, 2, 14);
+          if (night && frac > 0.78) {
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
+            ctx.fillRect(bx + pxGrid(bw * 0.28, 2), by - 24, 2, 2);
+          }
+        }
+
+        for (let wy = by + 8; wy < gy - 14; wy += 12) {
+          for (let wx = bx + 6; wx < bx + bw - 8; wx += 10) {
+            const wHash = Math.abs(Math.sin(wx * 3.1 + wy * 7.7));
+            if (wHash > 0.35) {
+              ctx.fillStyle = (night && wHash > 0.94)
+                ? 'rgba(251, 191, 36, 0.16)'
+                : (night ? '#020408' : '#060a10');
+              ctx.fillRect(wx, wy, 4, 6);
+            }
+          }
+        }
+      }
+
+      // Слой 3: Далёкий пиксельный хвойный лес (параллакс 0.26)
+      const tStep = 34;
+      const tShift = pxGrid(((state.camera.x * 0.26) % tStep + tStep) % tStep, 2);
+      const tStartIdx = Math.floor((state.camera.x * 0.26) / tStep) - 2;
+      ctx.fillStyle = night ? '#04070e' : '#09111a';
+      for (let i = 0; i <= Math.ceil(W / tStep) + 4; i++) {
+        const idx = tStartIdx + i;
+        const tx = pxGrid(i * tStep - tShift - tStep * 2, 2);
+        const hSeed = ((idx * 19) % 5 + 5) % 5;
+        const th = pxGrid(32 + hSeed * 8, 2);
+        for (let tier = 0; tier < 3; tier++) {
+          const tw = pxGrid(22 - tier * 6, 2);
+          const ty = pxGrid(gy - 8 - tier * (th * 0.26), 2);
+          ctx.fillRect(tx - tw / 2, ty - 6, tw, 6);
+          ctx.fillRect(tx - tw / 4, ty - 10, tw / 2, 4);
+        }
+      }
+
+      // Слой 4: Опоры ЛЭП с проводами (параллакс 0.34)
+      const pStep = 190;
+      const pShift = pxGrid(((state.camera.x * 0.34) % pStep + pStep) % pStep, 2);
+      ctx.strokeStyle = night ? 'rgba(15, 23, 42, 0.7)' : 'rgba(15, 23, 42, 0.45)';
+      ctx.fillStyle = night ? '#060a14' : '#0c1420';
+      ctx.lineWidth = 1;
+      for (let i = -1; i <= Math.ceil(W / pStep) + 2; i++) {
+        const px = pxGrid(i * pStep - pShift, 2);
+        const topY = gy - 62;
+        ctx.fillRect(px - 2, topY, 4, 62);
+        ctx.fillRect(px - 12, topY + 6, 24, 2);
+        ctx.fillRect(px - 8, topY + 14, 16, 2);
+
+        ctx.beginPath();
+        ctx.moveTo(px - 10, topY + 7);
+        ctx.quadraticCurveTo(px + pStep * 0.5 - 10, topY + 21, px + pStep - 10, topY + 7);
+        ctx.moveTo(px + 10, topY + 7);
+        ctx.quadraticCurveTo(px + pStep * 0.5 + 10, topY + 21, px + pStep + 10, topY + 7);
+        ctx.stroke();
+      }
+    }
+
+    function drawSwampZone(gy) {
+      ctx.fillStyle = 'rgba(2, 24, 21, 0.88)';
+      ctx.fillRect(WORLD.swampStart, gy, WORLD.swampEnd - WORLD.swampStart, 22);
+      ctx.fillStyle = 'rgba(13, 148, 136, 0.45)';
+      ctx.fillRect(WORLD.swampStart, gy - 0.5, WORLD.swampEnd - WORLD.swampStart, 2);
+
+      ctx.fillStyle = '#14b8a6';
+      state.swampFish.forEach(f => {
+        ctx.fillRect(f.x - 2.5, gy + 6, 5, 2);
+        ctx.fillRect(f.x - f.dir * 4, gy + 5.5, 2, 3);
+      });
+
+      for (let sx = WORLD.swampStart + 20; sx < WORLD.swampEnd - 20; sx += 36) {
+        const wave = Math.sin(state.time * 2.1 + sx) * 3;
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.35)';
+        ctx.fillRect(sx + wave, gy + 3, 8, 1);
+        ctx.fillStyle = '#15803d';
+        ctx.fillRect(sx + 10, gy - 1.2, 5, 1.2);
+        ctx.fillStyle = '#166534';
+        ctx.fillRect(sx + 20, gy - 13, 1.2, 13);
+        ctx.fillStyle = '#5c2d16';
+        ctx.fillRect(sx + 19, gy - 15.5, 3, 3.5);
+      }
+
+      ctx.fillStyle = 'rgba(153, 246, 228, 0.8)';
+      state.waterBubbles.forEach(wb => {
+        ctx.fillRect(wb.x - 1, wb.y - 1, 2, 2);
+      });
+      ctx.strokeStyle = 'rgba(94, 234, 212, 0.55)';
+      ctx.lineWidth = 0.8;
+      state.waterRipples.forEach(wr => {
+        ctx.strokeRect(wr.x - wr.r * 2, gy, wr.r * 4, 1);
+      });
+
+      const dockW = WORLD.dockEnd - WORLD.dockStart;
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(WORLD.dockStart, gy - 2.5, dockW, 2.5);
+      ctx.fillStyle = '#78350f';
+      for (let dx = WORLD.dockStart + 2; dx < WORLD.dockEnd - 2; dx += 6) {
+        ctx.fillRect(dx, gy - 2.5, 4.5, 1.2);
+      }
+      ctx.fillStyle = '#291002';
+      ctx.fillRect(WORLD.dockStart + 4, gy, 2.5, 11);
+      ctx.fillRect(WORLD.dockStart + 42, gy, 2.5, 11);
+      ctx.fillRect(WORLD.dockEnd - 6, gy, 2.5, 11);
+      ctx.fillRect(WORLD.dockStart + 2, gy - 16, 1.8, 16);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(WORLD.dockStart + 1.2, gy - 15, 3.2, 3.5);
+    }
+
+    function drawForestAndRocks(gy) {
+      state.trees.forEach(t => {
+        if (t.hp <= 0) {
+          ctx.fillStyle = '#3f1d0b';
+          ctx.fillRect(t.x - 4, gy - 4, 8, 4.5);
+          return;
+        }
+        const sx = Math.sin(state.time * 45) * t.shake * 5 + Math.sin(state.time * 1.4 + t.x) * 0.4;
+        const tx = t.x + sx;
+        const sc = t.scale;
+
+        ctx.fillStyle = '#291002';
+        ctx.fillRect(tx - 2.8 * sc, gy - 16 * sc, 5.6 * sc, 16.5 * sc);
+        ctx.fillStyle = '#5c2d16';
+        ctx.fillRect(tx - 1.5 * sc, gy - 16 * sc, 2.4 * sc, 16.5 * sc);
+
+        for (let i = 0; i < t.tiers; i++) {
+          const bw = (40 - i * 5.8) * sc;
+          const bh = 9.2 * sc;
+          const by = gy - (11.5 + i * 6.8) * sc;
+
+          ctx.fillStyle = '#031c10';
+          ctx.beginPath();
+          ctx.moveTo(tx, by - bh);
+          ctx.lineTo(tx + bw * 0.5, by + 0.6);
+          ctx.lineTo(tx - bw * 0.5, by + 0.6);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#064e3b';
+          ctx.beginPath();
+          ctx.moveTo(tx, by - bh + 1);
+          ctx.lineTo(tx + bw * 0.42, by - 0.5);
+          ctx.lineTo(tx - bw * 0.35, by - 0.5);
+          ctx.closePath();
+          ctx.fill();
+        }
+      });
+
+      state.rocks.forEach(r => {
+        if (r.hp <= 0) return;
+        const sx = Math.sin(state.time * 45) * r.shake * 4;
+        const rx = r.x + sx;
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(rx - r.w / 2, gy - r.h, r.w, r.h + 0.5);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(rx - r.w / 2 + 2, gy - r.h + 2, r.w - 4, r.h - 3.5);
+        ctx.fillStyle = '#14532d';
+        ctx.fillRect(rx - r.w / 2 + 3, gy - r.h, r.w * 0.55, 2.5);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(rx - 4, gy - 5, 3, 2);
+      });
+    }
+
+    function drawWastelandProps(gy) {
+      state.wastelandProps.forEach(pr => {
+        const px = pr.x;
+        if (pr.type === 'barrel') {
+          ctx.fillStyle = '#7f1d1d';
+          ctx.fillRect(px - 6, gy - 9, 4.5, 9);
+          ctx.fillStyle = '#ca8a04';
+          ctx.fillRect(px - 6, gy - 6, 4.5, 1.5);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(px - 0.5, gy - 9, 4.5, 9);
+        } else if (pr.type === 'sign') {
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(px - 1, gy - 15, 2, 15);
+          ctx.fillStyle = '#ca8a04';
+          ctx.fillRect(px - 5, gy - 21, 10, 6);
+        } else if (pr.type === 'car') {
+          ctx.fillStyle = '#3f1d0b';
+          ctx.fillRect(px - 16, gy - 8.5, 32, 6.5);
+          ctx.fillRect(px - 9, gy - 14, 18, 5.5);
+          ctx.fillStyle = '#090d16';
+          ctx.fillRect(px - 11, gy - 3, 5, 3);
+          ctx.fillRect(px + 6, gy - 3, 5, 3);
+        } else if (pr.type === 'pole') {
+          ctx.fillStyle = '#29150c';
+          ctx.fillRect(px - 1, gy - 28, 2, 28);
+          ctx.fillRect(px - 7, gy - 24, 14, 1.8);
+        } else if (pr.type === 'ruin') {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(px - 8, gy - 13, 9, 13);
+          ctx.fillRect(px + 2, gy - 7, 6, 7);
+        } else if (pr.type === 'deadtree') {
+          ctx.fillStyle = '#29150c';
+          ctx.fillRect(px - 1.5, gy - 20, 3, 20);
+          ctx.fillRect(px - 6, gy - 15, 5, 1.5);
+          ctx.fillRect(px + 1, gy - 12, 6, 1.5);
+        }
+      });
+    }
+
+    function drawCampfire(gy) {
+      const cx = WORLD.campfireX;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(cx - 7.5, gy - 2.5, 15, 2.5);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(cx - 6, gy - 2.5);
+      ctx.lineTo(cx, gy - 15);
+      ctx.lineTo(cx + 6, gy - 2.5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(cx - 2.5, gy - 11, 5, 3.5);
+
+      const flk = Math.sin(state.time * 18) * 1.8;
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.moveTo(cx - 4.5, gy - 2.5);
+      ctx.lineTo(cx, gy - 10 - flk);
+      ctx.lineTo(cx + 4.5, gy - 2.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(cx - 2.2, gy - 2.5);
+      ctx.lineTo(cx, gy - 6.5 - flk * 0.5);
+      ctx.lineTo(cx + 2.2, gy - 2.5);
+      ctx.closePath();
+      ctx.fill();
+
+      for (let i = 0; i < 5; i++) {
+        const p = (state.time * 0.9 + i * 0.2) % 1;
+        ctx.fillStyle = `rgba(251, 146, 60, ${1 - p})`;
+        ctx.fillRect(cx + Math.sin(state.time * 5 + i * 2) * 4, gy - 8 - p * 18, 1.2, 1.2);
+      }
+    }
+
+    function drawBaseAndTower(gy) {
+      const lvl = state.baseLevel;
+      const ox = WORLD.baseX - 65;
+
+      const tx = ox + 10;
+      const towerH = 30 + lvl * 2;
+      const platY = gy - towerH;
+      const postDark = lvl === 1 ? '#451a03' : lvl === 2 ? '#1e293b' : '#0f172a';
+      const postLight = lvl === 1 ? '#78350f' : lvl === 2 ? '#475569' : '#334155';
+
+      // Опорные стойки вышки (сплошные, без зазоров)
+      ctx.fillStyle = postDark;
+      ctx.fillRect(tx, platY - 14, 3.2, towerH + 14.5);
+      ctx.fillRect(tx + 28, platY - 14, 3.2, towerH + 14.5);
+      ctx.fillStyle = postLight;
+      ctx.fillRect(tx + 1, platY - 14, 1.2, towerH + 14.5);
+      ctx.fillRect(tx + 29, platY - 14, 1.2, towerH + 14.5);
+
+      ctx.strokeStyle = postDark;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(tx + 2.5, platY + 11); ctx.lineTo(tx + 28.5, gy - 1);
+      ctx.moveTo(tx + 28.5, platY + 11); ctx.lineTo(tx + 2.5, gy - 1);
+      ctx.stroke();
+
+      ctx.fillStyle = '#92400e';
+      for (let ly = platY + 3.5; ly < gy - 1; ly += 4.2) {
+        ctx.fillRect(tx + 2.8, ly, 6.8, 1.5);
+      }
+
+      // Настил, перила и монолитная крыша вышки
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(tx - 4, platY - 2.6, 39.2, 3.2);
+      ctx.fillStyle = postDark;
+      ctx.fillRect(tx - 2.6, platY - 14.5, 2.8, 12.5);
+      ctx.fillRect(tx + 30.8, platY - 14.5, 2.8, 12.5);
+      ctx.fillStyle = postLight;
+      ctx.fillRect(tx - 2.6, platY - 7.8, 36.2, 1.8);
+      ctx.fillStyle = lvl >= 3 ? '#1e293b' : '#3d1904';
+      ctx.fillRect(tx - 5, platY - 15, 41.2, 3.4);
+      ctx.fillStyle = lvl >= 3 ? '#334155' : '#5c2d16';
+      ctx.fillRect(tx - 2.5, platY - 17.5, 36.2, 3.1);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(tx + 12, platY - 24.5, 1.6, 7.6);
+      const fw = Math.sin(state.time * 6) * 1.1;
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(tx + 13.4, platY - 24.5, 5.6, 3.2);
+      ctx.fillRect(tx + 18.8, platY - 24.5 + fw, 2.9, 2.6);
+
+      const hx = ox + 48;
+      const hw = 86;
+      const hh = 28 + lvl * 2;
+      const hy = gy - hh;
+
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(hx - 1.5, gy - 3.2, hw + 3, 3.7);
+
+      if (lvl === 1) {
+        ctx.fillStyle = '#261006';
+        ctx.fillRect(hx - 0.5, hy - 0.5, hw + 1, hh - 2);
+
+        const logs = 5;
+        const lh = (hh - 2.8) / logs;
+        for (let i = 0; i < logs; i++) {
+          const ly = hy + i * lh;
+          ctx.fillStyle = i % 2 === 0 ? '#5c2d16' : '#4a2210';
+          ctx.fillRect(hx, ly, hw, lh + 0.6);
+          ctx.fillStyle = '#7c3f1d';
+          ctx.fillRect(hx, ly, hw, 1.2);
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(hx - 2, ly + 0.2, 2.6, lh + 0.3);
+          ctx.fillRect(hx + hw - 0.6, ly + 0.2, 2.6, lh + 0.3);
+        }
+
+        ctx.fillStyle = '#240f06';
+        ctx.beginPath();
+        ctx.moveTo(hx - 5, hy + 0.5);
+        ctx.lineTo(hx + 12, hy - 10.5);
+        ctx.lineTo(hx + hw - 12, hy - 10.5);
+        ctx.lineTo(hx + hw + 5, hy + 0.5);
+        ctx.closePath();
+        ctx.fill();
+
+        for (let r = 0; r < 5; r++) {
+          const rw = hw + 10 - r * 8;
+          const rx = hx - 5 + r * 4;
+          const ry = hy - 2.2 - r * 2.0;
+          ctx.fillStyle = r % 2 === 0 ? '#2e1408' : '#421e0c';
+          ctx.fillRect(rx, ry, rw, 2.8);
+        }
+      } else if (lvl === 2) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(hx, hy, hw, hh - 2.8);
+        ctx.fillStyle = '#334155';
+        for (let by = hy + 3; by < gy - 5; by += 5) {
+          for (let bx = hx + 3; bx < hx + hw - 8; bx += 10) {
+            ctx.fillRect(bx, by, 7.5, 2.8);
+          }
+        }
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(hx - 4, hy - 6.5, hw + 8, 7);
+      } else {
+        ctx.fillStyle = lvl === 4 ? '#090d16' : '#1e293b';
+        ctx.fillRect(hx, hy, hw, hh - 2.8);
+        ctx.fillStyle = lvl === 4 ? '#0284c7' : '#64748b';
+        ctx.fillRect(hx + 3, hy + 3, hw - 6, 2);
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(hx - 4, hy - 8, hw + 8, 8.5);
+      }
+
+      ctx.fillStyle = '#7f1d1d';
+      ctx.fillRect(hx + hw - 19, hy - 14.5, 6.5, 11);
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(hx + hw - 20.5, hy - 16, 9.5, 2);
+      for (let s = 0; s < 4; s++) {
+        const prog = (state.time * 0.42 + s * 0.25) % 1;
+        ctx.fillStyle = `rgba(148, 163, 184, ${(1 - prog) * 0.3})`;
+        ctx.fillRect(
+          hx + hw - 16 + Math.sin(state.time * 2 + s) * 3.5,
+          hy - 18 - prog * 24,
+          3, 3
+        );
+      }
+
+      ctx.fillStyle = '#2e1408';
+      ctx.fillRect(hx + 12, gy - 16.5, 11, 13.7);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(hx + 20.5, gy - 10, 1.5, 1.5);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(hx + 27, gy - 16.5, 1, 2.5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(hx + 26.2, gy - 14, 2.6, 3.2);
+
+      ctx.fillStyle = '#1f0d05';
+      ctx.fillRect(hx + 38, gy - 16, 17, 10);
+      ctx.fillStyle = lvl === 4 ? '#38bdf8' : '#fde047';
+      ctx.fillRect(hx + 39, gy - 15, 15, 8);
+      ctx.fillStyle = '#291207';
+      ctx.fillRect(hx + 45.8, gy - 15.2, 1.4, 8.4);
+      ctx.fillRect(hx + 38.8, gy - 11.6, 15.4, 1.3);
+
+      ctx.fillStyle = '#5c2d16';
+      ctx.fillRect(hx + 64, gy - 8.5, 11, 5.7);
+      ctx.fillStyle = '#6d3518';
+      ctx.fillRect(hx + 67, gy - 12.5, 8, 4.4);
+    }
+
+    function drawBarricadeAndTurret(gy) {
+      const wx = WORLD.wallX;
+      if (state.wallHp > 0) {
+        if (state.wallLevel === 1) {
+          for (let i = 0; i < 4; i++) {
+            const sx = wx - 10 + i * 5.6;
+            const sh = 19 + (i % 2) * 2.5;
+            ctx.fillStyle = '#5c2d16';
+            ctx.fillRect(sx, gy - sh, 4, sh);
+            ctx.fillStyle = '#7c3f1d';
+            ctx.fillRect(sx + 1, gy - sh + 2, 1.4, sh - 2);
+            ctx.beginPath();
+            ctx.moveTo(sx, gy - sh);
+            ctx.lineTo(sx + 2, gy - sh - 2.8);
+            ctx.lineTo(sx + 4, gy - sh);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.fillStyle = '#2e1408';
+          ctx.fillRect(wx - 11, gy - 12.5, 24, 1.8);
+          ctx.fillRect(wx - 11, gy - 5.5, 24, 1.8);
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(wx - 11, gy - 22);
+          ctx.lineTo(wx + 13, gy - 22);
+          ctx.stroke();
+        } else if (state.wallLevel === 2) {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(wx - 10, gy - 24, 20, 24);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(wx - 7.5, gy - 21.5, 15, 19);
+        } else {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(wx - 10, gy - 28, 20, 28);
+          ctx.fillStyle = '#0284c7';
+          ctx.fillRect(wx - 7.5, gy - 25.5, 15, 23);
+        }
+      }
+
+      if (state.turretLevel > 0) {
+        const tx = WORLD.turretX;
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(tx - 3, gy - 15, 6, 15);
+        ctx.fillStyle = state.turretLevel === 3 ? '#0284c7' : '#475569';
+        ctx.fillRect(tx - 4.5, gy - 20.5, 10, 5.5);
+        ctx.fillRect(tx + 5, gy - 18.5, 8, 1.8);
+      }
+    }
+
+    function drawCharacter(x, footY, facing, aimAngle, walkAnim, isHurt, cloakColor, submersion = 0) {
+      const moving = Math.abs(Math.sin(walkAnim)) > 0.22;
+      const step = moving ? Math.sin(walkAnim) * 2.1 : 0;
+
+      ctx.save();
+      if (isHurt) ctx.filter = 'brightness(2.2)';
+      ctx.translate(x, footY);
+      if (facing < 0) ctx.scale(-1, 1);
+
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(-3 + step, -5.2, 2.5, 5.2);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0.5 - step, -5.2, 2.5, 5.2);
+
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(-6, -14.5, 3, 7.5);
+
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-3.5, -14.5, 7, 9.3);
+      ctx.fillStyle = cloakColor;
+      ctx.fillRect(-4.5, -14.5, 8.2, 3.2);
+      ctx.fillRect(-7.2, -13.2 + (moving ? Math.cos(walkAnim) * 1 : 0), 3, 2.2);
+
+      ctx.fillStyle = '#fed7aa';
+      ctx.fillRect(-2.8, -19, 5.6, 4.5);
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(1, -17.8, 1.1, 1.1);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-3.5, -21.2, 7, 2.5);
+
+      ctx.restore();
+
+      if (submersion <= 0.65) {
+        ctx.save();
+        ctx.translate(x + facing * 1, footY - 10.2);
+        ctx.rotate(aimAngle);
+        if (Math.cos(aimAngle) < 0) ctx.scale(1, -1);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(1.2, -1.4, 8, 2.2);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(1.2, 0.4, 2.5, 1.8);
+        ctx.restore();
+      }
+    }
+
+    function drawZombies(gy) {
+      state.zombies.forEach(z => {
+        const bob = Math.abs(Math.sin(z.walkAnim)) * 1.2;
+        ctx.save();
+        if (z.hurtFlash > 0) ctx.filter = 'brightness(2.3)';
+
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(z.x - z.w * 0.3, gy - 6, z.w * 0.6, 6);
+        ctx.fillStyle = z.shirt;
+        ctx.fillRect(z.x - z.w * 0.35, gy - z.h + 5 - bob, z.w * 0.7, z.h - 11);
+        ctx.fillStyle = z.skin;
+        ctx.fillRect(z.x - 3, gy - z.h - bob, 6, 5);
+        ctx.fillStyle = z.type === 'spitter' ? '#2dd4bf' : '#ef4444';
+        ctx.fillRect(z.x - 2.2, gy - z.h + 1.8 - bob, 1.3, 1.3);
+        ctx.fillStyle = z.skin;
+        ctx.fillRect(z.x - z.w * 0.65, gy - z.h + 7 - bob, 5.5, 1.8);
+
+        ctx.restore();
+
+        if (z.hp < z.maxHp) {
+          ctx.fillStyle = 'rgba(2, 4, 8, 0.85)';
+          ctx.fillRect(z.x - 7, gy - z.h - 5, 14, 1.8);
+          ctx.fillStyle = z.type === 'boss' ? '#f59e0b' : '#ef4444';
+          ctx.fillRect(z.x - 7, gy - z.h - 5, 14 * Math.max(0, z.hp / z.maxHp), 1.8);
+        }
+      });
+    }
+
+    function renderAtmosphereAndLighting() {
+      const p = state.player;
+      const gy = WORLD.groundY;
+
+      if (state.isNight) {
+        lightCtx.clearRect(0, 0, W, H);
+        lightCtx.globalCompositeOperation = 'source-over';
+        lightCtx.fillStyle = 'rgba(2, 3, 7, 0.82)';
+        lightCtx.fillRect(0, 0, W, H);
+        lightCtx.globalCompositeOperation = 'destination-out';
+
+        const drawCone = (wx, wy, ang, len, spread) => {
+          const sx = W / 2 + (wx - state.camera.x) * state.camera.zoom;
+          const sy = gy + wy * state.camera.zoom;
+          const r = len * state.camera.zoom;
+          const gr = lightCtx.createRadialGradient(sx, sy, 4, sx, sy, r);
+          gr.addColorStop(0, 'rgba(0,0,0,1)');
+          gr.addColorStop(0.75, 'rgba(0,0,0,0.72)');
+          gr.addColorStop(1, 'rgba(0,0,0,0)');
+          lightCtx.fillStyle = gr;
+          lightCtx.beginPath();
+          lightCtx.moveTo(sx, sy);
+          lightCtx.arc(sx, sy, r, ang - spread, ang + spread);
+          lightCtx.closePath();
+          lightCtx.fill();
+        };
+
+        drawCone(p.x, p.y - 10, p.aimAngle, 185, 0.34);
+        mp.remotePlayers.forEach(rp => drawCone(rp.x, rp.y - 10, rp.aimAngle, 185, 0.34));
+
+        const sweepAng = 0.28 + Math.sin(state.time * 0.85) * 0.22;
+        drawCone(WORLD.towerX + 8, -(30 + state.baseLevel * 2) - 8, sweepAng, 265, 0.22);
+
+        const spots = [
+          { x: p.x, y: p.y - 10, r: 34 },
+          { x: WORLD.campfireX, y: -5, r: 68 },
+          { x: WORLD.baseX + 10, y: -14, r: 60 },
+          { x: WORLD.dockStart + 2, y: -14, r: 38 }
+        ];
+        mp.remotePlayers.forEach(rp => spots.push({ x: rp.x, y: rp.y - 10, r: 34 }));
+        state.candles.forEach(cx => spots.push({ x: cx, y: -6, r: 22 }));
+
+        spots.forEach(sp => {
+          const sx = W / 2 + (sp.x - state.camera.x) * state.camera.zoom;
+          const sy = gy + sp.y * state.camera.zoom;
+          const sr = sp.r * state.camera.zoom;
+          const gSp = lightCtx.createRadialGradient(sx, sy, 2, sx, sy, sr);
+          gSp.addColorStop(0, 'rgba(0,0,0,0.96)');
+          gSp.addColorStop(1, 'rgba(0,0,0,0)');
+          lightCtx.fillStyle = gSp;
+          lightCtx.beginPath();
+          lightCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+          lightCtx.fill();
+        });
+
+        ctx.drawImage(lightCanvas, 0, 0);
+      }
+
+      // Лёгкое тёплое свечение огня костра и окна избы
+      const warmSpots = [
+        { x: WORLD.campfireX, y: -5, r: 44, c: 'rgba(234, 88, 12, 0.13)' },
+        { x: WORLD.baseX + 12, y: -12, r: 36, c: 'rgba(253, 224, 71, 0.08)' }
+      ];
+      warmSpots.forEach(ws => {
+        const sx = W / 2 + (ws.x - state.camera.x) * state.camera.zoom;
+        const sy = gy + ws.y * state.camera.zoom;
+        const sr = ws.r * state.camera.zoom;
+        const wg = ctx.createRadialGradient(sx, sy, 2, sx, sy, sr);
+        wg.addColorStop(0, ws.c);
+        wg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = wg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Тёмная виньетка по краям (усиливается при утоплении)
+      const vig = ctx.createRadialGradient(W / 2, H / 2, W * 0.28, W / 2, H / 2, W * 0.68);
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      const edgeColor = p.submersion > 0.5
+        ? `rgba(127, 29, 29, ${0.4 + p.submersion * 0.45})`
+        : (state.isNight ? 'rgba(1, 2, 5, 0.68)' : 'rgba(2, 4, 8, 0.42)');
+      vig.addColorStop(1, edgeColor);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    function worldToScreen(wx, wy) {
+      return {
+        x: W / 2 + (wx - state.camera.x) * state.camera.zoom,
+        y: WORLD.groundY + (wy - WORLD.groundY) * state.camera.zoom
+      };
+    }
+
+    function renderWorldPrompts() {
+      worldOverlay.innerHTML = '';
+      if (!state.running || state.gameOver) return;
+
+      const p = state.player;
+      const px = p.x;
+      let prompt = null;
+
+      if (p.submersion > 0.35) {
+        prompt = {
+          x: px, y: WORLD.groundY + p.y - 24, danger: true,
+          text: p.submersion > 0.65 ? 'ВЫ ТОНЕТЕ! ПЛЫВИТЕ НА ПРИЧАЛ [SPACE]' : 'ГЛУБОКАЯ ВОДА! ВЕРНИТЕСЬ НА ПРИЧАЛ'
+        };
+      } else if (px >= WORLD.dockStart && px <= WORLD.dockEnd) {
+        prompt = {
+          x: px, y: WORLD.groundY - 25, cyan: true,
+          text: p.fishing ? (p.fishBite ? '[E] Подсечь рыбу!' : 'Ждём поклёвку...') : '[E] Ловить рыбу с причала'
+        };
+      } else if (Math.abs(px - WORLD.campfireX) < 38) {
+        prompt = {
+          x: WORLD.campfireX, y: WORLD.groundY - 22,
+          text: state.res.rawFish > 0 ? `[E] Жарить рыбу (${state.res.rawFish})` : '[E] Костёр (нужна рыба)'
+        };
+      } else {
+        const crate = state.supplyCrates.find(c => !c.opened && Math.abs(px - c.x) < 32);
+        if (crate) {
+          prompt = { x: crate.x, y: WORLD.groundY - 16, cyan: true, text: '[E] Открыть ящик' };
+        } else if (Math.abs(px - (WORLD.baseX + 24)) < 56) {
+          prompt = { x: WORLD.baseX + 16, y: WORLD.groundY - 36, text: '[E] Верстак базы' };
+        } else if (Math.abs(px - WORLD.wallX) < 38 && state.wallHp < state.wallMaxHp) {
+          prompt = { x: WORLD.wallX, y: WORLD.groundY - 28, text: '[E] Чинить частокол (3 дер.)' };
+        } else {
+          const tree = state.trees.find(t => t.hp > 0 && Math.abs(px - t.x) < 30);
+          if (tree) prompt = { x: tree.x, y: WORLD.groundY - 32, text: '[E] Рубить дерево' };
+          else {
+            const rock = state.rocks.find(r => r.hp > 0 && Math.abs(px - r.x) < 30);
+            if (rock) prompt = { x: rock.x, y: WORLD.groundY - 22, text: '[E] Добывать камень' };
+          }
+        }
+      }
+
+      if (prompt) {
+        const scr = worldToScreen(prompt.x, prompt.y);
+        const el = document.createElement('div');
+        el.className = `prompt-pill ${prompt.danger ? 'danger' : prompt.cyan ? 'cyan' : ''}`;
+        el.style.left = `${scr.x}px`;
+        el.style.top = `${scr.y}px`;
+        el.textContent = prompt.text;
+        worldOverlay.appendChild(el);
+      }
+
+      mp.remotePlayers.forEach(rp => {
+        const scr = worldToScreen(rp.x, WORLD.groundY + rp.y - 26);
+        const tag = document.createElement('div');
+        tag.className = 'floating-tag text-cyan-300';
+        tag.style.left = `${scr.x}px`;
+        tag.style.top = `${scr.y}px`;
+        tag.textContent = rp.name || 'СОЮЗНИК';
+        worldOverlay.appendChild(tag);
+      });
+
+      state.floatingTexts.forEach(ft => {
+        const scr = worldToScreen(ft.x, ft.y);
+        const el = document.createElement('div');
+        el.className = 'floating-tag';
+        el.style.left = `${scr.x}px`;
+        el.style.top = `${scr.y}px`;
+        el.style.color = ft.color;
+        el.style.opacity = Math.min(1, ft.life * 1.4);
+        el.textContent = ft.text;
+        worldOverlay.appendChild(el);
+      });
+    }
+
+    // =========================================================================
+    // 10. HUD & INPUT CONTROLS
+    // =========================================================================
+    function formatMMSS(sec) {
+      const s = Math.max(0, Math.ceil(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    function updateHUD() {
+      const p = state.player;
+      document.getElementById('hpBar').style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
+      document.getElementById('hungerBar').style.width = `${Math.max(0, p.hunger)}%`;
+      document.getElementById('staminaBar').style.width = `${Math.max(0, p.stamina)}%`;
+      document.getElementById('baseLvlBadge').textContent = `БАЗА УР.${state.baseLevel}`;
+
+      document.getElementById('woodText').textContent = state.res.wood;
+      document.getElementById('stoneText').textContent = state.res.stone;
+      document.getElementById('scrapText').textContent = state.res.scrap;
+      document.getElementById('rawFishText').textContent = state.res.rawFish;
+      document.getElementById('cookedFishText').textContent = state.res.cookedFish;
+
+      const phaseBadge = document.getElementById('phaseBadge');
+      if (state.isNight) {
+        phaseBadge.textContent = `НОЧЬ ${state.day} • ${formatMMSS(state.phaseTimer)}`;
+        phaseBadge.className = 'mono text-xs font-bold text-rose-400 tracking-wider';
+        const remZ = state.zombiesToSpawn + state.zombies.length;
+        document.getElementById('subStatusText').textContent = `ВРАГОВ ОСТАЛОСЬ: ${remZ} • ИЗБА ${Math.ceil(state.baseHp)}/${state.baseMaxHp}`;
+      } else {
+        phaseBadge.textContent = `ДЕНЬ ${state.day} • ${formatMMSS(state.phaseTimer)}`;
+        phaseBadge.className = 'mono text-xs font-bold text-amber-300 tracking-wider';
+        document.getElementById('subStatusText').textContent = `ИЗБА ${Math.ceil(state.baseHp)}/${state.baseMaxHp} • ЧАСТОКОЛ ${Math.ceil(state.wallHp)}/${state.wallMaxHp}`;
+      }
+
+      const wBadge = document.getElementById('weatherBadge');
+      const wMap = {
+        CLEAR: { text: state.isNight ? 'ЯСНАЯ НОЧЬ' : 'СОЛНЕЧНО', cls: 'mono text-xs font-bold text-amber-200 tracking-wider' },
+        FOG: { text: 'ТУМАН', cls: 'mono text-xs font-bold text-slate-300 tracking-wider' },
+        RAIN: { text: 'ЛИВЕНЬ', cls: 'mono text-xs font-bold text-sky-400 tracking-wider' }
+      };
+      const curW = wMap[state.weather.current] || wMap.CLEAR;
+      wBadge.textContent = curW.text;
+      wBadge.className = curW.cls;
+
+      const activeW = state.weapons[p.weaponIdx];
+      document.getElementById('activeWeaponHud').textContent = activeW.name;
+      document.getElementById('ammoHud').textContent = `${p.reloading ? '...' : activeW.mag}/∞`;
+      document.getElementById('grenadesHud').textContent = p.grenades;
+    }
+
+    function cycleWeapon(dir) {
+      const unlocked = state.weapons.map((w, i) => w.unlocked ? i : -1).filter(i => i >= 0);
+      if (unlocked.length <= 1) return;
+      const curPos = unlocked.indexOf(state.player.weaponIdx);
+      const nextPos = (curPos + dir + unlocked.length) % unlocked.length;
+      state.player.weaponIdx = unlocked[nextPos];
+      state.player.reloading = false;
+      updateHUD();
+    }
+
+    window.addEventListener('wheel', (e) => {
+      if (!state.running || state.gameOver || state.modalOpen || state.coopModalOpen) return;
+      cycleWeapon(e.deltaY > 0 ? 1 : -1);
+    }, { passive: true });
+
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+      keys[e.code] = true;
+
+      if (e.code === 'Escape') {
+        if (state.modalOpen) closeBaseModal();
+        if (state.coopModalOpen) closeCoopModal();
+        return;
+      }
+
+      if (!state.running || state.gameOver) return;
+
+      if (e.code === 'KeyB') {
+        if (state.modalOpen) closeBaseModal();
+        else openBaseModal();
+        return;
+      }
+
+      if (state.modalOpen || state.coopModalOpen) return;
+
+      if (e.code === 'KeyE') interactAction();
+      if (e.code === 'KeyF') eatCookedFish();
+      if (e.code === 'KeyR') startReload();
+      if (e.code === 'KeyG') throwGrenade();
+
+      if (e.code.startsWith('Digit')) {
+        const idx = parseInt(e.code.replace('Digit', ''), 10) - 1;
+        if (idx >= 0 && idx < state.weapons.length && state.weapons[idx].unlocked) {
+          state.player.weaponIdx = idx;
+          state.player.reloading = false;
+          updateHUD();
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+    canvas.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = e.clientX - rect.left;
+      mouse.y = e.clientY - rect.top;
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (!state.running || state.gameOver || state.modalOpen || state.coopModalOpen) return;
+      if (e.button === 0) { mouse.down = true; fireWeapon(); }
+      else if (e.button === 2) throwGrenade();
+    });
+
+    window.addEventListener('mouseup', (e) => { if (e.button === 0) mouse.down = false; });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    document.getElementById('baseMenuBtn').onclick = () => {
+      if (state.running && !state.gameOver) {
+        if (state.modalOpen) closeBaseModal();
+        else openBaseModal();
+      }
+    };
+
+    document.getElementById('muteBtn').onclick = () => {
+      audio.init();
+      audio.muted = !audio.muted;
+      if (audio.ambienceGain) {
+        audio.ambienceGain.gain.setTargetAtTime(audio.muted ? 0 : 0.036, audio.ctx.currentTime, 0.1);
+      }
+      document.getElementById('muteBtn').textContent = audio.muted ? 'ЗВУК:ВЫКЛ' : 'ЗВУК';
+    };
+
+    // =========================================================================
+    // 11. MAIN GAME LOOP
+    // =========================================================================
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    window.onload = function () {
+      initWorldEntities();
+      updateHUD();
+      requestAnimationFrame(loop);
+    };
+  </script>
+</body>
+</html>
